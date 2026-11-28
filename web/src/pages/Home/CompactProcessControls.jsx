@@ -155,9 +155,7 @@ export default function CompactProcessControls() {
               </span>
             </span>
           </a>
-          {volumetricAvailable && (
-            <TargetToggle value={brewTarget ? 1 : 0} onChange={changeTarget} />
-          )}
+          {/* #223: no brew by weight / by time switch: each profile's Stop by decides */}
         </div>
       );
     if (mode === 2 || mode === 3)

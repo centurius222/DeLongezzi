@@ -1,20 +1,9 @@
-import {
-  Chart,
-  LineController,
-  TimeScale,
-  LinearScale,
-  PointElement,
-  LineElement,
-  Legend,
-  Filler,
-} from 'chart.js';
-import 'chartjs-adapter-dayjs-4/dist/chartjs-adapter-dayjs-4.esm';
-import { OverviewChart } from '../../components/OverviewChart.jsx';
-import { ManualScreen } from './ManualScreen.jsx';
+import lazy from 'preact-iso/lazy';
 import { shownMode } from './useDashboardState.js';
+import { panelTheme, themeUndecided } from '../../utils/panelTheme.js';
+import { loadFile } from '../../utils/loadFile.js';
 import Card from '../../components/Card.jsx';
-import { DashboardSidebar } from './DashboardSidebar.jsx';
-import { RecentShotsCard } from './cards/RecentShotsCard.jsx';
+import { ScaleNote } from './ScaleNote.jsx';
 import {
   DASHBOARD_LAYOUTS,
   DASHBOARD_CARD_MODES,
@@ -23,17 +12,38 @@ import {
   showRecentShotsSignal,
 } from '../../utils/dashboardManager.js';
 
-Chart.register(LineController, TimeScale, LinearScale, PointElement, LineElement, Filler, Legend);
-
 // MODE_MANUAL (src/display/core/constants.h) gets its own full-screen page
 // (ManualScreen.jsx, user 2026-09-23); every other mode keeps this dashboard.
 // Only the mode is read here, so the page re-renders on a mode change, not on
 // every status tick. shownMode: a tapped mode shows at once (useDashboardState).
 const MODE_MANUAL = 5;
 
-export function Home() {
-  if (shownMode.value === MODE_MANUAL) return <ManualScreen />;
+// Template V2: the one-page panel (PanelScreen.jsx) in every mode while a V2 theme is on in
+// landscape (utils/panelTheme.js). Its own chunk, like every page in index.jsx, so a V1 device never
+// downloads it; preact-iso's lazy works inside a page too (the load waits at the ErrorBoundary
+// around the Router). lazy keeps a failed load for good, so the import is tried 3 times, 1 s apart (loadFile).
+const PanelScreen = lazy(() => loadFile(() => import('./PanelScreen.jsx')).then(m => m.PanelScreen));
+// The plain page's chart and Manual screen (V1): loaded only when that page shows (2026-11-23: as fixed imports,
+// Chart.js and its date library had to arrive before Home could start, so the V2 panel waited for them)
+const OverviewChart = lazy(() => loadFile(() => import('../../components/OverviewChart.jsx')).then(m => m.OverviewChart));
+const ManualScreen = lazy(() => loadFile(() => import('./ManualScreen.jsx')).then(m => m.ManualScreen));
+// the plain page's sidebar (its cards bring Chart.js in) and recent shots: only with that page, as above
+const DashboardSidebar = lazy(() => loadFile(() => import('./DashboardSidebar.jsx')).then(m => m.DashboardSidebar));
+const RecentShotsCard = lazy(() => loadFile(() => import('./cards/RecentShotsCard.jsx')).then(m => m.RecentShotsCard));
 
+export function Home() {
+  if (panelTheme.value) return <PanelScreen theme={panelTheme.value} />;
+  if (themeUndecided.value) return null; // the machine's pick or its theme on its way (utils/panelTheme.js)
+  return (
+    <>
+      <ScaleNote />
+      {shownMode.value === MODE_MANUAL ? <ManualScreen /> : <Dashboard />}
+    </>
+  );
+}
+
+// The plain page in every mode but Manual
+function Dashboard() {
   const isOrderFirst = dashboardLayoutSignal.value === DASHBOARD_LAYOUTS.ORDER_FIRST;
   const unified = dashboardCardModeSignal.value === DASHBOARD_CARD_MODES.SINGLE;
 

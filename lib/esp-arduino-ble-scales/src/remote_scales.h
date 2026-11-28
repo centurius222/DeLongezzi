@@ -80,6 +80,9 @@ public:
   virtual void stopTimer()  { /* default no-op; drivers with hasTimerControl()==true override this */ }
   virtual void resetTimer() { /* default no-op; drivers with hasTimerControl()==true override this */ }
 
+  // Optional device shutdown. Drivers with shutdown support override this.
+  virtual void shutdown() {}
+
   virtual ~RemoteScales() noexcept {
     try {
       clientCleanup();

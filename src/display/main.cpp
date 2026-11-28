@@ -81,6 +81,10 @@ bool gmDiagHeaterTest() {
 }
 // Heat-up check (Settings > Machine): switch, and the last trip for the page.
 void gmSetHeatUpCheck(bool on) { gmController.setHeatUpCheck(on); }
+// A shot is running: the heater's feedforward signal (#226)
+void gmSetHeaterShot(bool on) { gmController.setHeaterShot(on); }
+// Emergency shutdown temperature (Settings > Machine, #228)
+void gmSetShutdownTemp(float c) { gmController.setShutdownTemp(c); }
 bool gmGetHeatUpTrip(float &from, float &to, float &target, uint32_t &agoSec) {
     const Heater::RiseTrip t = gmController.getHeatUpTrip();
     if (!t.tripped)
@@ -177,6 +181,23 @@ SET_LOOP_TASK_STACK_SIZE(6144);
 void loop() {
     extern void noteSlow(const char *what, const void *who, unsigned long ms);
     const unsigned long t = millis();
+#ifdef DLZ_USB_SCALE_TEST
+    // TEST BUILD ONLY (-DDLZ_USB_SCALE_TEST, #223, owner 2026-11-20): a fake Bluetooth scale over the USB cable.
+    // "DLZW <grams>" lines from the PC arrive as Bluetooth readings; nothing sent = the scale is gone.
+    static char usbLine[40];
+    static uint8_t usbLen = 0;
+    while (Serial.available() > 0) {
+        const char c = static_cast<char>(Serial.read());
+        if (c == '\n' || c == '\r') {
+            usbLine[usbLen] = 0;
+            if (usbLen > 5 && strncmp(usbLine, "DLZW ", 5) == 0)
+                controller.onVolumetricMeasurement(atof(usbLine + 5), VolumetricMeasurementSource::BLUETOOTH);
+            usbLen = 0;
+        } else if (usbLen < sizeof(usbLine) - 1) {
+            usbLine[usbLen++] = c;
+        }
+    }
+#endif
     controller.loop();
     noteSlow("main loop", nullptr, millis() - t); // the whole pass (Diagnostics "slow")
     delay(50);

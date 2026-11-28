@@ -11,6 +11,7 @@ import {
 import { customThemes } from '../utils/customThemes.js';
 import { brewVideoId, loadBrewState, refreshBrewState, resetBrewArt } from '../utils/brewArt.js';
 import { OriginalCupPreview } from '../pages/Home/cards/ManualCard.jsx';
+import { EffectsPart } from './EffectEditors.jsx';
 
 const MB = n => (n / 1048576).toFixed(1);
 
@@ -30,12 +31,22 @@ function VideoTile({ video, chosen, showing, usedBy, onChosen, onDeleted }) {
     ].filter(Boolean);
     const msg = `Delete the video "${video.name}"?${uses.length ? `\n\n${uses.join('; ')}: they go back to the default.` : ''}`;
     if (!confirm(msg)) return;
-    await deleteVideo(video.id);
+    try {
+      await deleteVideo(video.id);
+    } catch (err) {
+      alert(`Not deleted: ${err.message}`); // (REVIEW_980.md R6-6: an unhandled error, no word)
+      return;
+    }
     onDeleted(video.id);
   };
   const rename = async () => {
     const name = prompt('Name of this video', video.name);
-    if (name && name.trim() && name.trim() !== video.name) await renameVideo(video.id, name.trim());
+    if (!name || !name.trim() || name.trim() === video.name) return;
+    try {
+      await renameVideo(video.id, name.trim());
+    } catch (err) {
+      alert(`Not renamed: ${err.message}`); // (R6-6)
+    }
   };
   return (
     <div
@@ -105,9 +116,17 @@ function VideoTile({ video, chosen, showing, usedBy, onChosen, onDeleted }) {
               className='checkbox checkbox-xs'
               checked={!video.once}
               onChange={async e => {
-                const loop = e.currentTarget.checked;
+                const box = e.currentTarget;
+                const loop = box.checked;
                 setPlaying(false);
-                await setVideoLoop(video.id, loop).catch(() => {});
+                try {
+                  await setVideoLoop(video.id, loop);
+                } catch (err) {
+                  // the box shows what the machine has, and says so (R6-6: it stayed changed)
+                  box.checked = !loop;
+                  alert(`Not changed: ${err.message}`);
+                  return;
+                }
                 refreshBrewState();
               }}
             />
@@ -238,11 +257,11 @@ export function BrewVideoLibrary({ chosen, mode, onChange }) {
       {message && <p className='text-base-content/80 mt-2 text-sm'>{message}</p>}
       <div className='mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-5'>
         <OriginalTile
-          chosen={!chosen && mode !== 'shuffle'}
+          chosen={!chosen && mode === 'fixed'}
           showing={!showingId}
           onUse={() => {
             onChange('brewVideo', '');
-            if (mode === 'shuffle') onChange('brewVideoMode', 'fixed');
+            if (mode !== 'fixed') onChange('brewVideoMode', 'fixed');
           }}
         />
         {videos.map(v => (
@@ -254,7 +273,7 @@ export function BrewVideoLibrary({ chosen, mode, onChange }) {
             usedBy={usedBy(v.id)}
             onChosen={id => {
               onChange('brewVideo', id);
-              if (mode === 'shuffle') onChange('brewVideoMode', 'fixed');
+              if (mode !== 'fixed') onChange('brewVideoMode', 'fixed');
             }}
             onDeleted={id => {
               if (chosen === id) onChange('brewVideo', '');
@@ -263,31 +282,26 @@ export function BrewVideoLibrary({ chosen, mode, onChange }) {
           />
         ))}
       </div>
-      <div className='mt-3 flex flex-wrap items-center gap-3'>
-        <span>Plays</span>
-        <select
-          className='select select-bordered select-sm'
-          value={mode === 'shuffle' ? 'shuffle' : chosen || ''}
-          onChange={e => {
-            const v = e.currentTarget.value;
-            if (v === 'shuffle') onChange('brewVideoMode', 'shuffle');
-            else {
-              onChange('brewVideoMode', 'fixed');
-              onChange('brewVideo', v);
-            }
-          }}
+      {/* #209: effects drawn live by the page, ~200 B each in one small file on the machine */}
+      <EffectsPart chosen={chosen} showingId={showingId} onChange={onChange} />
+      {/* Each shot (the owner 2026-11-19: the Plays dropdown removed, too confusing; the tiles choose) */}
+      <div className='mt-3 flex flex-wrap items-center gap-2'>
+        {videos.length > 1 && (
+          <button
+            type='button'
+            className={`btn btn-xs ${mode === 'shuffle' ? 'btn-primary' : ''}`}
+            onClick={() => onChange('brewVideoMode', mode === 'shuffle' ? 'fixed' : 'shuffle')}
+          >
+            {mode === 'shuffle' ? 'Shuffle videos: on' : 'Shuffle videos'}
+          </button>
+        )}
+        <button
+          type='button'
+          className={`btn btn-xs ${mode === 'surprise' ? 'btn-primary' : ''}`}
+          onClick={() => onChange('brewVideoMode', mode === 'surprise' ? 'fixed' : 'surprise')}
         >
-          <option value=''>Original cup</option>
-          {videos.map(v => (
-            <option key={v.id} value={v.id}>
-              Always: {v.name}
-            </option>
-          ))}
-          {videos.length > 1 && <option value='shuffle'>Shuffle: another video each shot</option>}
-        </select>
-        <span className='text-base-content/60 text-sm'>
-          A theme can pick its own in its editor.
-        </span>
+          {mode === 'surprise' ? 'Surprise me: on' : 'Surprise me'}
+        </button>
       </div>
     </div>
   );

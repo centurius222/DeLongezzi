@@ -49,10 +49,12 @@ void ImprovPlugin::loop() {
     // The library reads one byte per handleSerial() call; drain the RX buffer
     // each pass so a multi-byte command isn't dribbled out over many 50ms loops.
     bool handled = false;
+#ifndef DLZ_USB_SCALE_TEST // the test build's fake scale reads the USB serial instead (main.cpp)
     while (!rebootPending && Serial.available() > 0) {
         improv->handleSerial();
         handled = true;
     }
+#endif
     if (handled) {
         sendUsbNow();
     }

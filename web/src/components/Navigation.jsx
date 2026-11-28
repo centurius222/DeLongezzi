@@ -16,26 +16,15 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { faPencil } from '@fortawesome/free-solid-svg-icons/faPencil';
 import { faCheck } from '@fortawesome/free-solid-svg-icons/faCheck';
 import { Decor } from './Holiday.jsx';
+import { panelTheme, themeUndecided } from '../utils/panelTheme.js';
 import {
   DASHBOARD_MODES,
   dashboardModeSignal,
   setDashboardMode,
 } from '../utils/dashboardManager.js';
 
+// (the Dashboard row is gone: its pencil is on the plain page's Back to Front, PLAIN_FRONT_SECTION)
 const NAVIGATION_SECTIONS = [
-  {
-    id: 'dashboard',
-    showDivider: true,
-    items: [
-      {
-        label: 'Dashboard',
-        link: '/',
-        icon: faHome,
-        editLink: '/dashboard-settings',
-        editIcon: faPencil,
-      },
-    ],
-  },
   {
     id: 'analysis',
     showDivider: true,
@@ -61,7 +50,27 @@ const NAVIGATION_SECTIONS = [
   },
 ];
 
-function DashboardModeDropdown({ editLink, editIcon, editActive, isActive }) {
+// Template V2: the way back to the panel, first in the menu, above Profiles (the owner,
+// 2026-11-02: "button needs to be above profiles top", "make it Back to Front"), solid green so it is
+// never taken for the page you are on, which is lit in the theme's colour ("be green color
+// permanently").
+const FRONT_SECTION = {
+  id: 'front',
+  showDivider: true,
+  items: [{ label: 'Back to Front', link: '/', icon: faCircleChevronLeft, front: true }],
+};
+// The plain page (no picture theme, or a V1 one): the same green Back to Front, to the plain page in
+// the mode the machine is in, with the Dashboard row's pencil on its right for the plain page's
+// layout (Simple, Advanced, Customize). It replaced that row and V1's go-to-Manual button, which
+// sat side by side and both landed on the plain page (the owner, 2026-11-26: "what if we add chose
+// desktop to go to front button"); Manual is the page's own Manual tab.
+const PLAIN_FRONT_SECTION = {
+  ...FRONT_SECTION,
+  // called Dashboard there, like the switch that turns it on (Old style dashboard, the owner 2026-11-26)
+  items: [{ ...FRONT_SECTION.items[0], label: 'Dashboard', icon: faHome, editLink: '/dashboard-settings', editIcon: faPencil }],
+};
+
+function DashboardModeDropdown({ editLink, editIcon, editActive, isActive, front = false }) {
   const mode = dashboardModeSignal.value;
 
   // daisyUI dropdowns are focus-driven — blur to close after a selection.
@@ -87,9 +96,11 @@ function DashboardModeDropdown({ editLink, editIcon, editActive, isActive }) {
         className={`flex h-full cursor-pointer items-center justify-center rounded-r-xl px-2.5 ${
           editActive
             ? 'bg-primary text-primary-content'
-            : isActive
-              ? 'bg-primary text-primary-content/50 hover:text-primary-content'
-              : 'text-base-content/30 hover:bg-base-content/10 hover:text-base-content bg-transparent'
+            : front // on the green Back to Front (PLAIN_FRONT_SECTION): green too, a faint line between
+              ? 'border-l border-white/30 bg-green-600 text-white/70 hover:bg-green-700 hover:text-white'
+              : isActive
+                ? 'bg-primary text-primary-content/50 hover:text-primary-content'
+                : 'text-base-content/30 hover:bg-base-content/10 hover:text-base-content bg-transparent'
         }`}
       >
         <FontAwesomeIcon icon={editIcon} className='h-3 w-3' />
@@ -119,7 +130,17 @@ function DashboardModeDropdown({ editLink, editIcon, editActive, isActive }) {
   );
 }
 
-function MenuItem({ collapsed = false, icon, isNew = false, label, link, editLink, editIcon }) {
+function MenuItem({
+  collapsed = false,
+  icon,
+  isNew = false,
+  label,
+  link,
+  editLink,
+  editIcon,
+  front = false,
+  onPress,
+}) {
   const { path } = useLocation();
   const isActive = path === link;
   const editActive = path === editLink;
@@ -134,7 +155,9 @@ function MenuItem({ collapsed = false, icon, isNew = false, label, link, editLin
   const activeClassName = collapsed
     ? 'btn-square min-h-0 min-w-0 bg-primary px-0 text-primary-content hover:bg-primary hover:text-primary-content'
     : 'justify-start gap-3 bg-primary text-primary-content hover:bg-primary hover:text-primary-content px-2';
-  const className = `${commonClasses} ${isActive ? activeClassName : baseClassName}`;
+  // Template V2's Back to Front: always solid green (FRONT_SECTION)
+  const frontClassName = `${collapsed ? 'btn-square min-h-0 min-w-0 px-0' : 'justify-start gap-3 px-2'} bg-green-600 text-white hover:bg-green-700 hover:text-white border-none`;
+  const className = `${commonClasses} ${front ? frontClassName : isActive ? activeClassName : baseClassName}`;
 
   return (
     // data-menu names the row for holiday pictures (e.g. 'profiles', 'bluetooth').
@@ -144,9 +167,10 @@ function MenuItem({ collapsed = false, icon, isNew = false, label, link, editLin
     >
       <a
         href={link}
+        onClick={onPress}
         className={`flex-grow ${className}`}
         aria-label={collapsed ? label : undefined}
-        aria-current={isActive ? 'page' : undefined}
+        aria-current={isActive && !front ? 'page' : undefined}
         title={collapsed ? label : undefined}
       >
         <FontAwesomeIcon size='md' icon={icon} />
@@ -165,6 +189,7 @@ function MenuItem({ collapsed = false, icon, isNew = false, label, link, editLin
           editIcon={editIcon}
           editActive={editActive}
           isActive={isActive}
+          front={front}
         />
       )}
       {isExpanded && <Decor pieces={['menu-art']} />}
@@ -204,6 +229,24 @@ export function Navigation({ collapsed = false, onToggleCollapsed }) {
     }
   }, [loc.path, collapsed, onToggleCollapsed]);
 
+  // Template V2 in landscape (utils/panelTheme.js): on the panel no menu, its buttons are the tabs;
+  // on every other page Back to Front first, the way back to it. No Collapse button: the menu never
+  // collapses there, and at the bottom it sat below a short screen (index.jsx). The plain page: its
+  // Back to Front with the layout pencil (PLAIN_FRONT_SECTION), on every tab.
+  const toPanel = !!panelTheme.value;
+  // nor while Home's look isn't known yet (no menu flashing before the panel, 2026-11-23)
+  if ((toPanel || themeUndecided.value) && loc.path === '/') return null;
+  const sections = [toPanel ? FRONT_SECTION : PLAIN_FRONT_SECTION, ...NAVIGATION_SECTIONS];
+  // On a phone the open menu closes with a new page; Back to Front on the plain page itself (/)
+  // stays on it, so the menu closes here. And no link to follow there: closing the menu redraws the
+  // button before the router hears the tap, and a tap the router misses loads the whole page again
+  // (tested 2026-11-26 at 390 px: a full reload, the menu open again).
+  const closeIfHere = e => {
+    if (loc.path !== '/') return;
+    e.preventDefault();
+    if (!collapsed && window.innerWidth < 768) onToggleCollapsed();
+  };
+
   return (
     <>
       {!collapsed && (
@@ -229,6 +272,8 @@ export function Navigation({ collapsed = false, onToggleCollapsed }) {
             >
               <img
                 src={logoSrc}
+                // not fetched while the menu is hidden (the V2 panel): it was one of the first-second requests
+                loading='lazy'
                 onLoad={() => setLogoLoaded(true)}
                 onError={() => logoSrc !== '/logo.webp' && setLogoSrc('/logo.webp')}
                 alt={logoLoaded ? 'GaggiMate' : ''}
@@ -236,12 +281,19 @@ export function Navigation({ collapsed = false, onToggleCollapsed }) {
               />
             </div>
           </div>
-          {NAVIGATION_SECTIONS.map(section => (
+          {sections.map(section => (
             <div key={section.id}>
               {section.showDivider ? <hr className='h-5 border-0' /> : null}
               <div className='space-y-1.5'>
                 {section.items.map(item => {
-                  return <MenuItem key={item.link} collapsed={collapsed} {...item} />;
+                  return (
+                    <MenuItem
+                      key={item.link}
+                      collapsed={collapsed}
+                      onPress={item.front ? closeIfHere : undefined}
+                      {...item}
+                    />
+                  );
                 })}
               </div>
             </div>
@@ -296,29 +348,31 @@ export function Navigation({ collapsed = false, onToggleCollapsed }) {
             </>
           )}
 
-          <div data-part='collapse'>
-            <button
-              type='button'
-              onClick={onToggleCollapsed}
-              className={
-                collapsed
-                  ? 'btn btn-square btn-md text-base-content hover:bg-base-content/10 hover:text-base-content h-12 min-h-0 w-12 min-w-0 rounded-xl border-none bg-transparent px-0'
-                  : 'btn btn-md text-base-content hover:text-base-content hover:bg-base-content/10 h-12 w-full justify-start gap-3 border-none bg-transparent px-2'
-              }
-              aria-label={collapsed ? 'Expand navigation' : 'Collapse navigation'}
-              title={collapsed ? 'Expand navigation' : 'Collapse navigation'}
-            >
-              <FontAwesomeIcon
-                size='md'
-                icon={collapsed ? faCircleChevronRight : faCircleChevronLeft}
-              />
-              {!collapsed ? (
-                <div className='indicator'>
-                  <span>Collapse</span>
-                </div>
-              ) : null}
-            </button>
-          </div>
+          {!toPanel && (
+            <div data-part='collapse'>
+              <button
+                type='button'
+                onClick={onToggleCollapsed}
+                className={
+                  collapsed
+                    ? 'btn btn-square btn-md text-base-content hover:bg-base-content/10 hover:text-base-content h-12 min-h-0 w-12 min-w-0 rounded-xl border-none bg-transparent px-0'
+                    : 'btn btn-md text-base-content hover:text-base-content hover:bg-base-content/10 h-12 w-full justify-start gap-3 border-none bg-transparent px-2'
+                }
+                aria-label={collapsed ? 'Expand navigation' : 'Collapse navigation'}
+                title={collapsed ? 'Expand navigation' : 'Collapse navigation'}
+              >
+                <FontAwesomeIcon
+                  size='md'
+                  icon={collapsed ? faCircleChevronRight : faCircleChevronLeft}
+                />
+                {!collapsed ? (
+                  <div className='indicator'>
+                    <span>Collapse</span>
+                  </div>
+                ) : null}
+              </button>
+            </div>
+          )}
         </div>
       </aside>
     </>

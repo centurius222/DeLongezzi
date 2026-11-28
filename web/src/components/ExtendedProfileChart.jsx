@@ -1,8 +1,17 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { Chart } from 'chart.js';
 import { ChartComponent } from './Chart';
+import { drawnProfile } from '../utils/stopBy.js';
 
 const POINT_INTERVAL = 0.1; // s
+// at most this many points (REVIEW_980.md R6-3: a typo such as a 1e9 s step built points until the
+// tab froze); 10 minutes of profile at POINT_INTERVAL
+const MAX_POINTS = 6000;
+// a step's length in seconds: a finite number, at least 0 (a missing or odd one counted as 0)
+const seconds = v => {
+  const n = Number(v);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+};
 
 const skipped = (ctx, value) => (!ctx.p0.raw.target ? value : undefined);
 const pressureDatasetDefaults = {
@@ -80,10 +89,9 @@ function prepareData(phases, target) {
 
   do {
     currentPhase = phases[phaseIndex];
-    const alpha = applyEasing(
-      phaseTime / (currentPhase.transition?.duration || currentPhase.duration),
-      currentPhase?.transition?.type || 'linear',
-    );
+    // both 0 (an instant step): there at once, not 0/0 = NaN points (R6-3)
+    const span = seconds(currentPhase.transition?.duration) || seconds(currentPhase.duration);
+    const alpha = applyEasing(span > 0 ? phaseTime / span : 1, currentPhase?.transition?.type || 'linear');
     currentFlow =
       currentPhase.pump?.target === 'flow'
         ? phaseStartFlow + (effectiveFlow - phaseStartFlow) * alpha
@@ -99,7 +107,7 @@ function prepareData(phases, target) {
     });
     time += POINT_INTERVAL;
     phaseTime += POINT_INTERVAL;
-    if (phaseTime >= currentPhase.duration) {
+    if (phaseTime >= seconds(currentPhase.duration)) {
       phaseTime = 0;
       phaseIndex++;
       if (phaseIndex < phases.length) {
@@ -111,7 +119,7 @@ function prepareData(phases, target) {
           nextPhase.pump?.pressure === -1 ? currentPressure : nextPhase.pump?.pressure || 0;
       }
     }
-  } while (phaseIndex < phases.length);
+  } while (phaseIndex < phases.length && data.length < MAX_POINTS);
 
   return data;
 }
@@ -272,7 +280,7 @@ function makeChartData(
 
   for (let i = 0; i < phases.length; i++) {
     const phase = phases[i];
-    const phaseName = phase.name || `Phase ${i + 1}`;
+    const phaseName = (phase.name || `Phase ${i + 1}`) + (phase.until ? ` (until ${phase.until} g)` : '');
 
     chartData.options.plugins.annotation.annotations.push({
       type: 'line',
@@ -367,16 +375,18 @@ export function ExtendedProfileChart({
   selectedPhase = null,
   onPhaseClick = null,
   showPhaseLabels = true,
+  weightPhaseSeconds = null,
   style,
 }) {
   const isDarkMode = () =>
     window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
-  const phases = Array.isArray(data?.phases) ? data.phases : [];
+  const drawn = drawnProfile(data, weightPhaseSeconds); // #223: Weight phases as long as the last shot, "until X g"
+  const phases = Array.isArray(drawn?.phases) ? drawn.phases : [];
   const phaseRanges = buildPhaseRanges(phases);
   const phaseRangesRef = useRef(phaseRanges);
   phaseRangesRef.current = phaseRanges;
   const config = makeChartData(
-    data,
+    drawn,
     selectedPhase,
     phaseRanges,
     onPhaseClick,

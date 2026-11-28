@@ -131,6 +131,7 @@ export class DemoMachine {
         const volumetricTarget = (phase.targets || []).find(t => t.type === 'volumetric');
         this.process = {
           a: 1,
+          k: 'shot',
           s: phase.phase === 'brew' ? 'brew' : 'infusion',
           l: phase.name || 'Brew',
           e: this.run.t,
@@ -173,10 +174,10 @@ export class DemoMachine {
     } else if (this.mode === MODE.MANUAL) {
       this.manualStart = Date.now();
       this.weight = 0;
-      this.process = { a: 1, s: 'manual', l: 'Manual', e: 0, tt: 'time', pt: 0, pp: 0 };
+      this.process = { a: 1, k: 'shot', s: 'manual', l: 'Manual', e: 0, tt: 'time', pt: 0, pp: 0 };
     } else {
-      // steam and hot water: the firmware only says that something runs (WebUIPlugin)
-      this.process = { a: 1 };
+      // steam and hot water: the firmware says only that something runs, and what (WebUIPlugin)
+      this.process = { a: 1, k: this.mode === MODE.STEAM ? 'steam' : 'water' };
     }
   }
 

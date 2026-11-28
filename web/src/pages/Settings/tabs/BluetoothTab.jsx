@@ -1,4 +1,5 @@
-import { useState, useEffect, useCallback } from 'preact/hooks';
+import { useState, useEffect, useCallback, useRef } from 'preact/hooks';
+import { dbg } from '../../../utils/pageLog.js';
 import { useQuery } from 'preact-fetching';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { faScaleBalanced } from '@fortawesome/free-solid-svg-icons/faScaleBalanced';
@@ -32,6 +33,18 @@ export function BluetoothTab() {
   const [key, setKey] = useState(0);
   const [scaleData, setScaleData] = useState([]);
   const [isScanning, setIsScanning] = useState(false);
+  // Connect (PLAN_979.md #162, the owner: "nothing happens it looks like itss frozen"): the
+  // machine connects a few seconds after it is asked, so the scale shows "Connecting..." and the
+  // page asks every second until it is connected, up to 20 s; then "Couldn't connect".
+  const [connecting, setConnecting] = useState(null); // that scale's uuid
+  const [failed, setFailed] = useState(null); // that scale's uuid
+  const alive = useRef(true);
+  useEffect(
+    () => () => {
+      alive.current = false;
+    },
+    [],
+  );
   const mode = machine.value.status.mode;
 
   useEffect(() => {
@@ -67,12 +80,12 @@ export function BluetoothTab() {
   });
 
   useEffect(() => {
-    if (!connectedScale || fetchedScales.length === 0) {
-      return;
-    }
-    const scales = connectedScale.connected ? [connectedScale] : fetchedScales;
-    setScaleData(scales);
-  }, [connectedScale, fetchedScales]);
+    // A refresh still on its way, or one that failed, keeps what is shown; once both are in, the
+    // list follows them, an empty one too (REVIEW_980.md R5-16: with an empty scan list it never
+    // changed, so a scale that was turned off stayed "Connected").
+    if (isLoading || isInfoLoading || isError || isInfoError) return;
+    setScaleData(connectedScale?.connected ? [connectedScale] : Array.isArray(fetchedScales) ? fetchedScales : []);
+  }, [connectedScale, fetchedScales, isLoading, isInfoLoading, isError, isInfoError]);
 
   const onScan = useCallback(async () => {
     setIsScanning(true);
@@ -89,6 +102,9 @@ export function BluetoothTab() {
   }, [setIsScanning]);
 
   const onConnect = useCallback(async uuid => {
+    setConnecting(uuid);
+    setFailed(null);
+    let connected = false;
     try {
       const data = new FormData();
       data.append('uuid', uuid);
@@ -96,10 +112,28 @@ export function BluetoothTab() {
         method: 'post',
         body: data,
       });
-      setKey(Date.now().valueOf());
+      const until = Date.now() + 20000;
+      while (alive.current && Date.now() < until) {
+        await new Promise(resolve => setTimeout(resolve, 1000));
+        try {
+          const info = await (await fetch('/api/scales/info')).json();
+          if (info?.connected) {
+            connected = true;
+            if (alive.current) setScaleData([info]); // at once, not at the next refresh
+            break;
+          }
+        } catch {
+          // the machine busy for a moment: ask again next second
+        }
+      }
     } catch (error) {
       console.error('Connection failed:', error);
     }
+    dbg(`scale connect ${uuid}: ${connected ? 'connected' : "couldn't connect in 20 s"}`); // #164
+    if (!alive.current) return;
+    setConnecting(null);
+    if (!connected) setFailed(uuid);
+    setKey(Date.now().valueOf());
   }, []);
 
   // Refreshing every 10s works by changing the QUERY KEY, so useQuery treats
@@ -118,8 +152,10 @@ export function BluetoothTab() {
       <Section title='Bluetooth Devices'>
         <div className='flex flex-col gap-4'>
           <div className='border-base-content/5 flex flex-row items-center justify-between gap-4 border-b pb-4'>
+            {/* the owner's words (2026-11-02) */}
             <span className='text-base-content/75 text-sm'>
-              Scan for nearby Bluetooth scales to connect them to GaggiMate.
+              Scan for nearby Bluetooth scales to connect them to Delongezzi. SCALE TURNS OFF IN
+              STAND BY AND AUTORECONNECT IN BREW/PROFILE
             </span>
             <button
               type='button'
@@ -139,7 +175,7 @@ export function BluetoothTab() {
                   <div>
                     <h3 className='text-base-content text-lg font-medium'>System in Standby</h3>
                     <p className='text-base-content/70 text-sm'>
-                      Please put GaggiMate in Brew or Grind mode to use Bluetooth scales.
+                      Please put Delongezzi in any mode but Standby to use Bluetooth scales.
                     </p>
                   </div>
                 </div>
@@ -154,6 +190,8 @@ export function BluetoothTab() {
                   isInfoError={isInfoError && !hasData}
                   scaleData={scaleData}
                   onConnect={onConnect}
+                  connecting={connecting}
+                  failed={failed}
                 />
               ))}
             <div className='mt-4'>
@@ -218,7 +256,7 @@ function ScaleList(props) {
   // No loading props: the caller only renders this once there is something to
   // show, and keeps it mounted through refreshes rather than swapping in a
   // skeleton. The branch that used to be here could never be reached.
-  const { isError, isInfoError, scaleData, onConnect } = props;
+  const { isError, isInfoError, scaleData, onConnect, connecting, failed } = props;
   if (isError || isInfoError) {
     return (
       <div className='alert alert-error'>
@@ -270,13 +308,20 @@ function ScaleList(props) {
                 {scale.connected ? (
                   <div className='badge badge-success gap-2'>Connected</div>
                 ) : (
-                  <button
-                    type='button'
-                    className='btn btn-primary btn-sm'
-                    onClick={() => onConnect(scale.uuid)}
-                  >
-                    Connect
-                  </button>
+                  <>
+                    {failed === scale.uuid && (
+                      <span className='text-error text-sm'>Couldn&apos;t connect</span>
+                    )}
+                    <button
+                      type='button'
+                      className='btn btn-primary btn-sm'
+                      disabled={!!connecting}
+                      onClick={() => onConnect(scale.uuid)}
+                    >
+                      {connecting === scale.uuid ? 'Connecting...' : 'Connect'}
+                      {connecting === scale.uuid && <Spinner size={4} className='ml-2' />}
+                    </button>
+                  </>
                 )}
               </div>
             </div>

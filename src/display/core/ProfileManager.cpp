@@ -94,6 +94,7 @@ void ProfileManager::migrate(const std::vector<String> &existingProfiles) {
     target.operator_ = TargetOperator::GTE;
     target.value = 36;
     brewPhase.targets.push_back(target);
+    deriveStopBy(brewPhase, profile.type); // #223 (B4): built in code, so no parseProfile: by weight, 180 s safety
     profile.phases.push_back(brewPhase);
     if (!saveProfile(profile)) {
         ESP_LOGE("ProfileManager", "Failed to save Default profile during migrate");
@@ -110,29 +111,38 @@ void ProfileManager::migrate(const std::vector<String> &existingProfiles) {
 
 std::vector<String> ProfileManager::listProfiles() {
     std::vector<String> uuids;
-    File root = _fs->open(_dir);
-    if (!root || !root.isDirectory()) {
-        if (root)
-            root.close();
-        return uuids;
-    }
+    {
+        std::lock_guard<std::recursive_mutex> lock(cacheMutex);
+        if (!idCacheValid) {
+            File root = _fs->open(_dir);
+            if (!root || !root.isDirectory()) {
+                if (root)
+                    root.close();
+                return uuids;
+            }
 
-    File file = root.openNextFile();
-    while (file) {
-        String name = file.name();
-        if (name.endsWith(".json")) {
-            int start = name.lastIndexOf('/') + 1;
-            int end = name.lastIndexOf('.');
-            uuids.push_back(name.substring(start, end));
+            std::vector<String> found;
+            File file = root.openNextFile();
+            while (file) {
+                String name = file.name();
+                if (name.endsWith(".json")) {
+                    int start = name.lastIndexOf('/') + 1;
+                    int end = name.lastIndexOf('.');
+                    found.push_back(name.substring(start, end));
+                }
+                file.close();
+                file = root.openNextFile();
+            }
+            // SPIFFS has a small open-file table; failing to close the directory
+            // handle here exhausts it within ~30 list calls and causes subsequent
+            // loadProfile open() calls to fail silently — the root cause of profiles
+            // disappearing from the UI once the user has many of them on SD/SPIFFS.
+            root.close();
+            idCache = found;
+            idCacheValid = true;
         }
-        file.close();
-        file = root.openNextFile();
+        uuids = idCache;
     }
-    // SPIFFS has a small open-file table; failing to close the directory
-    // handle here exhausts it within ~30 list calls and causes subsequent
-    // loadProfile open() calls to fail silently — the root cause of profiles
-    // disappearing from the UI once the user has many of them on SD/SPIFFS.
-    root.close();
 
     std::vector<String> ordered;
     auto stored = _settings.getProfileOrder();
@@ -150,14 +160,58 @@ std::vector<String> ProfileManager::listProfiles() {
     return ordered;
 }
 
-bool ProfileManager::loadProfile(const String &uuid, Profile &outProfile) {
+// The file in one go into PSRAM (parsing from the file asked it for one byte at a time).
+bool ProfileManager::readFile(const String &uuid, CachedFile &out) {
     File file = _fs->open(profilePath(uuid), "r");
     if (!file)
         return false;
-
-    JsonDocument doc(&psramAllocator);
-    DeserializationError err = deserializeJson(doc, file);
+    const size_t size = file.size();
+    if (size == 0 || size > 128 * 1024) {
+        file.close();
+        return false;
+    }
+    char *buf = static_cast<char *>(heap_caps_malloc(size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    if (buf == nullptr)
+        buf = static_cast<char *>(heap_caps_malloc(size, MALLOC_CAP_DEFAULT));
+    if (buf == nullptr) {
+        file.close();
+        return false;
+    }
+    const size_t got = file.read(reinterpret_cast<uint8_t *>(buf), size);
     file.close();
+    if (got != size) {
+        heap_caps_free(buf);
+        return false;
+    }
+    out.data = buf;
+    out.size = size;
+    return true;
+}
+
+void ProfileManager::forgetFile(const String &uuid) {
+    std::lock_guard<std::recursive_mutex> lock(cacheMutex);
+    auto it = fileCache.find(uuid);
+    if (it != fileCache.end()) {
+        heap_caps_free(it->second.data);
+        fileCache.erase(it);
+    }
+}
+
+bool ProfileManager::loadProfile(const String &uuid, Profile &outProfile) {
+    JsonDocument doc(&psramAllocator);
+    DeserializationError err;
+    {
+        // from the copy; the file only the first time (or after a save)
+        std::lock_guard<std::recursive_mutex> lock(cacheMutex);
+        auto it = fileCache.find(uuid);
+        if (it == fileCache.end()) {
+            CachedFile file;
+            if (!readFile(uuid, file))
+                return false;
+            it = fileCache.emplace(uuid, file).first;
+        }
+        err = deserializeJson(doc, static_cast<const char *>(it->second.data), it->second.size);
+    }
     if (err)
         return false;
 
@@ -192,6 +246,7 @@ bool ProfileManager::saveProfile(Profile &profile) {
     // a power cut mid-save did the same.
     const String path = profilePath(profile.id);
     const String tmpPath = path + ".tmp";
+    forgetFile(profile.id); // the copy is read again from the new file (or the old one if this fails)
     File file = _fs->open(tmpPath, "w");
     if (!file)
         return false;
@@ -213,6 +268,12 @@ bool ProfileManager::saveProfile(Profile &profile) {
         }
     }
     const bool ok = true;
+    forgetFile(profile.id); // a read between the forget above and the rename kept the old text
+    {
+        std::lock_guard<std::recursive_mutex> lock(cacheMutex);
+        if (idCacheValid && std::find(idCache.begin(), idCache.end(), profile.id) == idCache.end())
+            idCache.push_back(profile.id);
+    }
     // Only the selected profile's own save reloads it. Reloading on every save threw
     // away an unsaved temperature change made with Brew's +/- (it lives only in memory).
     if (profile.id == _settings.getSelectedProfile()) {
@@ -231,6 +292,12 @@ bool ProfileManager::deleteProfile(const String &uuid) {
         _settings.setStartupProfile("");
     }
     const bool ok = _fs->remove(profilePath(uuid));
+    forgetFile(uuid);
+    {
+        std::lock_guard<std::recursive_mutex> lock(cacheMutex);
+        if (ok || !_fs->exists(profilePath(uuid)))
+            idCache.erase(std::remove(idCache.begin(), idCache.end(), uuid), idCache.end());
+    }
     // Deleting the profile in use: switch to another one. It used to stay selected from
     // memory (nothing showed as selected) and fell back to Default at the next restart.
     if (ok && uuid == _settings.getSelectedProfile()) {
@@ -251,13 +318,28 @@ bool ProfileManager::deleteProfile(const String &uuid) {
     return ok;
 }
 
-bool ProfileManager::profileExists(const String &uuid) { return _fs->exists(profilePath(uuid)); }
+bool ProfileManager::profileExists(const String &uuid) {
+    {
+        std::lock_guard<std::recursive_mutex> lock(cacheMutex);
+        if (idCacheValid)
+            return std::find(idCache.begin(), idCache.end(), uuid) != idCache.end();
+    }
+    return _fs->exists(profilePath(uuid));
+}
 
-void ProfileManager::selectProfile(const String &uuid) {
+bool ProfileManager::selectProfile(const String &uuid) {
     ESP_LOGI("ProfileManager", "Selecting profile %s", uuid.c_str());
+    const String previous = _settings.getSelectedProfile();
     _settings.setSelectedProfile(uuid);
-    reloadSelected();
+    if (!reloadSelected()) {
+        // REVIEW_980.md R2-6: a file that doesn't load leaves the current profile in memory
+        // (reloadSelected); the selection goes back to it too and nothing announces the new one,
+        // so the next shot, the pages and the next restart all have the same profile.
+        _settings.setSelectedProfile(previous);
+        return false;
+    }
     _plugin_manager->trigger("profiles:profile:select", "id", uuid);
+    return true;
 }
 
 bool ProfileManager::reloadSelected() {

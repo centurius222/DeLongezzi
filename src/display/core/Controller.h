@@ -63,6 +63,7 @@ class Controller {
     unsigned long getLogicMaxGapMs() const { return logicGapPrev > logicGapNow ? logicGapPrev : logicGapNow; }
     bool isReady() const;
     bool isVolumetricAvailable() const;
+    uint32_t getBrewRefusedSeq() const { return brewRefusedSeq; } // #223: the page says why BREW didn't start
     bool isSDCard() const { return sdcard; }
     virtual float getTargetPressure() const { return targetPressure; }
     virtual float getTargetFlow() const { return targetFlow; }
@@ -221,6 +222,7 @@ class Controller {
     unsigned long lastPing = 0;
     unsigned long lastProgress = 0;
     unsigned long lastAction = 0;
+    unsigned long processStartedAt = 0; // for the Debug log's STOP line (#205)
     bool loaded = false;
     bool updating = false;
     bool autotuning = false;
@@ -258,6 +260,13 @@ class Controller {
     // Bluetooth scale connection monitoring
     VolumetricMeasurementSource currentVolumetricSource = VolumetricMeasurementSource::INACTIVE;
     unsigned long lastBluetoothMeasurement = 0;
+    volatile uint32_t brewRefusedSeq = 0; // #223: BREW refused (a weight-only profile, or Manual with STOP AT (985), no scale)
+    // #227 (the owner): + and - in steam / hot water hold until standby or a restart; Settings keeps
+    // the default. 0 = none; dropped too when the Settings value changes meanwhile (*Base: its value then).
+    volatile float steamTempOverride = 0.0f;
+    volatile int steamOverrideBase = 0;
+    volatile float waterTempOverride = 0.0f;
+    volatile int waterOverrideBase = 0;
     static const unsigned long BLUETOOTH_GRACE_PERIOD_MS = 1500; // 1.5 second grace period
     static const unsigned long CONTROLLER_WAITING_TIMEOUT_MS = 10000;
 

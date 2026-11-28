@@ -4,6 +4,7 @@
 #include "PluginManager.h"
 #include <FS.h>
 #include <atomic>
+#include <map>
 #include <mutex>
 #include <display/core/Settings.h>
 #include <display/core/utils.h>
@@ -19,7 +20,7 @@ class ProfileManager {
     bool saveProfile(Profile &profile);
     bool deleteProfile(const String &uuid);
     bool profileExists(const String &uuid);
-    void selectProfile(const String &uuid);
+    bool selectProfile(const String &uuid); // false: it didn't load, the selection stays (R2-6)
     Profile &getSelectedProfile();
     bool loadSelectedProfile(Profile &outProfile);
     std::vector<String> getFavoritedProfiles(bool validate = false);
@@ -43,6 +44,20 @@ class ProfileManager {
     bool ensureDirectory() const;
     String profilePath(const String &uuid) const;
     void migrate(const std::vector<String> &existingProfiles);
+
+    // A copy of each profile file (in PSRAM) and of the list of profile ids, read from the files
+    // once and kept in step by saveProfile/deleteProfile (nothing else writes /p). Opening a file
+    // took ~0.16 s, so the list of 6 held every page's status up for about a second.
+    struct CachedFile {
+        char *data = nullptr;
+        size_t size = 0;
+    };
+    std::map<String, CachedFile> fileCache;
+    std::vector<String> idCache;
+    bool idCacheValid = false;
+    std::recursive_mutex cacheMutex;
+    bool readFile(const String &uuid, CachedFile &out);
+    void forgetFile(const String &uuid);
 };
 
 #endif // PROFILEMANAGER_H

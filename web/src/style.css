@@ -704,3 +704,32 @@ html:has([data-slot='home'], [data-slot='manual']),
 html:has([data-slot='home'], [data-slot='manual']) body {
   overscroll-behavior: none;
 }
+/* Template V2 (utils/panelTheme.js sets <html data-panel>): the safety alert (SafetyNote, the first
+   child of the content) stays above the full-screen panel, which sits at z-index 10, so a
+   heater-stopped alert is never hidden under it. */
+:root[data-panel] [data-slot='content'] > .alert {
+  position: relative;
+  z-index: 9100;
+}
+
+/* Settings > General > "Manual mode theme" label (PLAN_979.md #168): rainbow letters, the
+   colours sliding slowly through the text; still for people who ask for less motion */
+.dlz-rainbow-text {
+  background: linear-gradient(90deg, #ff3b3b, #ff9a1a, #ffe23b, #3bd16f, #3ba7ff, #8a5cff, #ff3bd1, #ff3b3b);
+  background-size: 200% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  animation: dlz-rainbow-slide 6s linear infinite;
+}
+@keyframes dlz-rainbow-slide {
+  to {
+    background-position: -200% 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dlz-rainbow-text {
+    animation: none;
+  }
+}

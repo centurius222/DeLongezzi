@@ -58,6 +58,9 @@ export default function ShotNotesCard({ shot, onNotesLoaded, onNotesEdit }) {
     },
   };
   // A field that opens the dial instead of the keyboard (one finger on a tablet).
+  // Dose In's dial opens on the last dose set there (kept on the machine), else 18.0.
+  const [doseStart, setDoseStart] = useState(null);
+  const dialStart = dial === 'doseIn' && doseStart ? doseStart : dial ? DIALS[dial].start : 0;
   const dialField = (key, placeholder) => (
     <button
       type='button'
@@ -67,6 +70,12 @@ export default function ShotNotesCard({ shot, onNotesLoaded, onNotesEdit }) {
       onClick={() => {
         setDial(open => (open === key ? null : key));
         // The grinder dropdown always starts on the last grinder used (kept on the machine).
+        if (key === 'doseIn' && !notes.doseIn) {
+          fetch('/api/settings')
+            .then(r => (r.ok ? r.json() : null))
+            .then(s => parseFloat(s?.lastDoseIn) > 0 && setDoseStart(parseFloat(s.lastDoseIn)))
+            .catch(() => {});
+        }
         if (key === 'grindSetting' && !notes.grinder) {
           fetch('/api/settings')
             .then(r => (r.ok ? r.json() : null))
@@ -97,6 +106,9 @@ export default function ShotNotesCard({ shot, onNotesLoaded, onNotesEdit }) {
   // Always editable when the shot is open; stored by "Save as profile".
   const isEditing = true;
   const [initialLoaded, setInitialLoaded] = useState(false);
+  // the notes didn't come (no answer from the machine): not editable until they do (R5-10)
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [loadTry, setLoadTry] = useState(0);
 
   // Calculate ratio function
   const calculateRatio = useCallback((doseIn, doseOut) => {
@@ -172,34 +184,15 @@ export default function ShotNotesCard({ shot, onNotesLoaded, onNotesEdit }) {
         }
       } catch (error) {
         console.error('Failed to load notes:', error);
-
-        // Even if loading fails, set up defaults
-        const defaultNotes = {
-          id: shot.id,
-          rating: 0,
-          beanType: '',
-          doseIn: '',
-          doseOut: shot.volume ? shot.volume.toFixed(1) : '',
-          ratio: '',
-          grindSetting: '',
-          grinder: '',
-          basket: '',
-          flavors: [],
-          bean: null,
-          balanceTaste: 'balanced',
-          notes: '',
-        };
-
-        setNotes(defaultNotes);
-        setInitialLoaded(true);
-        if (onNotesLoaded) {
-          onNotesLoaded(defaultNotes);
-        }
+        // Shown as not loaded, not as empty notes (REVIEW_980.md R5-10): empty defaults could be
+        // edited, and "Save as profile" (which keeps the notes) then wrote them over the notes
+        // stored on the machine.
+        setLoadFailed(true);
       }
     };
 
     loadNotes();
-  }, []); // No dependencies - only run once
+  }, [loadTry]); // once, and again on "Try again"
 
   // Reset if shot changes
   useEffect(() => {
@@ -266,6 +259,26 @@ export default function ShotNotesCard({ shot, onNotesLoaded, onNotesEdit }) {
   const picked = Array.isArray(notes.flavors) ? notes.flavors : [];
   // the shot's own time, for "N days off roast" (the bag's roast date to this shot)
   const shotTime = shot.timestamp ? new Date(shot.timestamp * 1000) : new Date();
+
+  if (loadFailed) {
+    return (
+      <div className='mt-6 border-t pt-6'>
+        <div className='flex flex-col items-center gap-2 py-6 text-sm'>
+          <span>The notes couldn't be loaded (the machine didn't answer).</span>
+          <button
+            type='button'
+            className='btn btn-sm'
+            onClick={() => {
+              setLoadFailed(false);
+              setLoadTry(n => n + 1);
+            }}
+          >
+            Try again
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   // Don't render until initial load is complete
   if (!initialLoaded) {
@@ -474,7 +487,7 @@ export default function ShotNotesCard({ shot, onNotesLoaded, onNotesEdit }) {
           key={dial}
           label={DIALS[dial].label}
           unit={DIALS[dial].unit}
-          value={parseFloat(notes[dial]) || DIALS[dial].start}
+          value={parseFloat(notes[dial]) || dialStart}
           steps={DIALS[dial].steps}
           defaultStep={DIALS[dial].defaultStep}
           perTurn={10}
@@ -482,7 +495,16 @@ export default function ShotNotesCard({ shot, onNotesLoaded, onNotesEdit }) {
           max={DIALS[dial].max}
           // doses keep one decimal (18.0), like the shot's own weight
           onChange={v => handleInputChange(dial, DIALS[dial].unit ? v.toFixed(1) : String(v))}
-          onDone={() => setDial(null)}
+          // Done keeps the dose the dial shows, turned or not (it showed 18.0 and kept nothing); a tap
+          // outside or Escape closes it without a change. Dose In is remembered for the next shot.
+          onDone={() => {
+            const v = parseFloat(notes[dial]) || dialStart;
+            const text = DIALS[dial].unit ? v.toFixed(1) : String(v);
+            if (!notes[dial] && DIALS[dial].unit) handleInputChange(dial, text); // the doses, not Grind (no "0")
+            if (dial === 'doseIn') saveLast('lastDoseIn', text);
+            setDial(null);
+          }}
+          onCancel={() => setDial(null)}
         >
           {dial === 'grindSetting' && (
             <GrinderPicker

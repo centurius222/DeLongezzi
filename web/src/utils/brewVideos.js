@@ -1,4 +1,6 @@
 import { signal } from '@preact/signals';
+import { canvasToPicture } from './pictureEncode.js';
+import { fetchWhenNotBusy } from './busyFetch.js';
 
 // The brew button video library (Settings > Pictures, user 2026-10-02): every brew button video in
 // one place on the machine (/api/videos), up to 3 MB together. Settings picks one or shuffles them;
@@ -13,11 +15,7 @@ export const videoLibrary = signal({ videos: [], used: 0, budget: 3 * 1048576, f
 // (just after a restart or a change, well under a second), so ask again.
 export async function fetchVideoList() {
   try {
-    let r = await fetch('/api/videos', { cache: 'no-store' });
-    for (let i = 0; r.status === 503 && i < 15; i++) {
-      await new Promise(resolve => setTimeout(resolve, 300));
-      r = await fetch('/api/videos', { cache: 'no-store' });
-    }
+    const r = await fetchWhenNotBusy('/api/videos', { tries: 15, delay: 300, init: { cache: 'no-store' } });
     return r.ok ? await r.json() : null;
   } catch {
     return null;
@@ -74,9 +72,7 @@ async function firstFrame(file, maxSide = 320) {
     canvas.width = Math.round(w * scale);
     canvas.height = Math.round(h * scale);
     canvas.getContext('2d').drawImage(source, 0, 0, canvas.width, canvas.height);
-    const encode = type => new Promise(resolve => canvas.toBlob(resolve, type, 0.85));
-    const webp = await encode('image/webp');
-    return webp && webp.type === 'image/webp' ? webp : await encode('image/jpeg');
+    return await canvasToPicture(canvas, 0.85);
   } finally {
     URL.revokeObjectURL(url);
   }
@@ -170,7 +166,8 @@ export async function addVideo(file, onProgress) {
 }
 
 export async function renameVideo(id, name) {
-  await fetch(`/api/video-name?id=${id}`, { method: 'POST', body: new URLSearchParams({ name }) });
+  const r = await fetch(`/api/video-name?id=${id}`, { method: 'POST', body: new URLSearchParams({ name }) });
+  if (!r.ok) throw new Error(`rename failed (${r.status})`); // said, not passed over (REVIEW_980.md R6-6)
   await loadVideos();
 }
 

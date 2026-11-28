@@ -1,3 +1,4 @@
+#include <display/core/debugLog.h>
 #include "Controller.h"
 #include "ArduinoJson.h"
 #include "esp_coexist.h"
@@ -289,7 +290,11 @@ void Controller::setupBluetooth() {
         } else if (initialized) {
             pluginManager->trigger("controller:bluetooth:disconnect");
             waitingForController = true;
-            setMode(MODE_STANDBY);
+            // Standby and the process stopped (REVIEW_980.md R2-4: setMode alone left a running
+            // shot active, and the full resend after a reconnect could start the pump again).
+            // Two-board builds only: on delongezzi-single the link is in-process and never drops.
+            dlzDebugLine("CONTROLLER link lost: Standby"); // (#205; left out on the Bluetooth task: little stack)
+            activateStandby();
         }
     });
     comms.onSystemInfo([this](const char *hardware, const char *version, uint32_t protocolVersion, bool dimming, bool pressure,
@@ -330,6 +335,14 @@ void Controller::setupBluetooth() {
     comms.onButtonState([this](uint8_t index, bool pressed) {
         const int status = pressed ? 1 : 0;
         String behavior = settings.getButtonBehavior(index);
+        // A button's first report is where it stood at start, not a press or a release (#207): its
+        // input starts from "unknown" (DigitalInput: 2), so the first settled reading is always sent.
+        static uint32_t buttonsReported = 0;
+        const bool atStart = index < 32 && !(buttonsReported & (1u << index));
+        if (index < 32)
+            buttonsReported |= 1u << index;
+        dlzDebugLine("BUTTON %u %s%s (%s)", (unsigned)index, atStart ? "at start: " : "", pressed ? "pressed" : "released",
+                     behavior.length() ? behavior.c_str() : "none"); // (#205)
         ESP_LOGV("Controller", "Button %d changed to %d, behavior: %s", index, status, behavior);
         if (behavior == "" || behavior == "none") {
             return;
@@ -385,6 +398,7 @@ void Controller::setupBluetooth() {
         }
         if (error != ERROR_CODE_TIMEOUT && error != this->error) {
             this->error = error;
+            dlzDebugLine("ERROR %d from the controller: the process stopped, Standby", error); // (#205)
             deactivate();
             setMode(MODE_STANDBY);
             pluginManager->trigger(F("controller:error"));
@@ -724,8 +738,10 @@ void Controller::loopLogic() {
         return;
     }
 
-    // Check if steam is ready
-    if (mode == MODE_STEAM && !steamReady && currentTemp + 5.f > getTargetTemp()) {
+    // Check if steam is ready. Not while something else runs (a flush in Steam mode): activate()
+    // returns at once then, and steam, marked as started anyway, stayed off until Steam was picked
+    // again. It starts once that has ended.
+    if (mode == MODE_STEAM && !steamReady && !isActive() && currentTemp + 5.f > getTargetTemp()) {
         activate();
         steamReady = true;
     }
@@ -744,6 +760,8 @@ void Controller::loopLogic() {
                 auto brewProcess = static_cast<BrewProcess *>(currentProcess);
                 brewProcess->updatePressure(pressure);
                 brewProcess->updateFlow(currentPumpFlow);
+            } else if (currentProcess->getType() == MODE_MANUAL) {
+                static_cast<ManualProcess *>(currentProcess)->setScaleConnected(volumetricOverride); // 985: a scale is connected
             }
             currentProcess->progress();
             if (!isActiveLocked()) {
@@ -774,6 +792,8 @@ void Controller::loopLogic() {
     const double brewDelayBefore = settings.getBrewDelay();
     const double grindDelayBefore = settings.getGrindDelay();
     if (newBrewDelay >= 0) {
+        if (static_cast<int>(newBrewDelay) != static_cast<int>(brewDelayBefore))
+            dlzDebugLine("LEARN stop delay %d -> %d ms", static_cast<int>(brewDelayBefore), static_cast<int>(newBrewDelay)); // (#205)
         settings.setBrewDelay(newBrewDelay);
     }
     if (newGrindDelay >= 0) {
@@ -787,10 +807,19 @@ void Controller::loopLogic() {
 
     unsigned long now = millis();
 
-    if (grindActiveUntil != 0 && now > grindActiveUntil)
+    // wrap-safe (REVIEW_980.md R2-5): "now > lastAction + timeout" broke at the 49.7-day millis() wrap
+    // (a touch just before it sent the machine into Standby at once); differences don't
+    if (grindActiveUntil != 0 && static_cast<long>(now - grindActiveUntil) > 0)
         deactivateGrind();
-    if (mode != MODE_STANDBY && settings.getStandbyTimeout() > 0 && now > lastAction + settings.getStandbyTimeout())
+    // signed (REVIEW_980.md R7-2): another task can set lastAction = millis() just after `now` was
+    // read; unsigned, that small negative difference became ~4.29e9 and sent a running shot into Standby
+    if (mode != MODE_STANDBY && settings.getStandbyTimeout() > 0 &&
+        static_cast<long>(now - lastAction) > static_cast<long>(settings.getStandbyTimeout())) {
+        // why (#205): an odd idle time here is the R7-2 kind of bug
+        dlzDebugLine("STANDBY: nothing touched for %ld s (the setting: %ld min)", static_cast<long>(now - lastAction) / 1000,
+                     static_cast<long>(settings.getStandbyTimeout()) / 60000);
         activateStandby();
+    }
 
     loopControl();
 }
@@ -838,6 +867,7 @@ void Controller::autotune(int testTime, int samples, int heaterWattage) {
     if (mode != MODE_STANDBY) {
         activateStandby();
     }
+    dlzDebugLine("AUTOTUNE started (%d s, %d samples, %d W)", testTime, samples, heaterWattage); // (#205)
     autotuning = true;
     comms.sendAutotune(testTime, samples, heaterWattage);
     pluginManager->trigger("controller:autotune:start");
@@ -855,11 +885,38 @@ void Controller::startProcess(Process *process) {
 void Controller::startProcessLocked(Process *process, std::vector<const char *> &events) {
     if (isActiveLocked() || !isReady()) {
         ESP_LOGW("Controller", "startProcess REFUSED: active=%d ready=%d", isActiveLocked(), isReady());
+        dlzDebugLine("START refused: %s", isActiveLocked() ? "something is already running" : "the machine is not ready");
         delete process;
         return;
     }
     processCompleted = false;
     this->currentProcess = process;
+    processStartedAt = millis();
+    // what starts (#205): a shot by weight or time and its stop delay, a flush, steam, water, a grind
+    if (process->getType() == MODE_BREW) {
+        auto *brew = static_cast<BrewProcess *>(process);
+        if (brew->isFlush) {
+            dlzDebugLine("START flush");
+        } else if (brew->target == ProcessTarget::VOLUMETRIC) {
+            const int w = static_cast<int>(brew->getBrewVolume() * 10 + 0.5);
+            if (brew->profile.needsScale()) // #223
+                dlzDebugLine("START brew shot '%s' by weight only, %d.%d g (safety %d s, stop delay %d ms)", brew->profile.label.c_str(),
+                             w / 10, w % 10, static_cast<int>(brew->profile.phases.back().duration), static_cast<int>(brew->brewDelay));
+            else
+                dlzDebugLine("START brew shot '%s' %d.%d g or the time, whichever first (stop delay %d ms)", brew->profile.label.c_str(),
+                             w / 10, w % 10, static_cast<int>(brew->brewDelay));
+        } else {
+            dlzDebugLine("START brew shot '%s' by time", brew->profile.label.c_str());
+        }
+    } else if (process->getType() == MODE_MANUAL) {
+        const int w = static_cast<int>(getManualWeightTarget() * 10 + 0.5);
+        if (w > 0)
+            dlzDebugLine("START manual shot, stop at %d.%d g", w / 10, w % 10);
+        else
+            dlzDebugLine("START manual shot, no weight stop");
+    } else {
+        dlzDebugLine("START %s", dlzModeName(process->getType()));
+    }
     applyConnectionPriority(); // shot started -> tight BLE interval
     events.push_back("controller:process:start");
     updateLastAction();
@@ -924,8 +981,13 @@ float Controller::getTargetTemp() const {
         return profileManager->getSelectedProfile().temperature;
     }
     case MODE_STEAM:
+        // #227: + and - hold until standby (unless Settings changed the default meanwhile)
+        if (steamTempOverride > 0.0f && steamOverrideBase == settings.getTargetSteamTemp())
+            return steamTempOverride;
         return settings.getTargetSteamTemp();
     case MODE_WATER:
+        if (waterTempOverride > 0.0f && waterOverrideBase == settings.getTargetWaterTemp())
+            return waterTempOverride;
         return settings.getTargetWaterTemp();
     case MODE_MANUAL:
         // NOT a MODE_BREW fallthrough: manual owns its temperature, so
@@ -937,17 +999,36 @@ float Controller::getTargetTemp() const {
 }
 
 void Controller::setTargetTemp(float temperature) {
+    // 985: Manual never above MANUAL_TEMP_MAX (130), whatever asks (+, HomeKit, a plugin)
+    if (mode == MODE_MANUAL && temperature > MANUAL_TEMP_MAX)
+        temperature = MANUAL_TEMP_MAX;
     pluginManager->trigger("boiler:targetTemperature:change", "value", temperature);
     switch (mode) {
     case MODE_BREW:
-    case MODE_GRIND:
-        profileManager->getSelectedProfile().temperature = temperature;
+    case MODE_GRIND: {
+        // #223 (D1): the heat-up stays on the profile's temperature; phase 1 (the editor's) moves with it
+        Profile &sel = profileManager->getSelectedProfile();
+        sel.temperature = temperature;
+        if (!sel.phases.empty() && sel.phases[0].temperature > 0.0f)
+            sel.phases[0].temperature = temperature;
         break;
+    }
     case MODE_STEAM:
-        settings.setTargetSteamTemp(static_cast<int>(temperature));
+        // #227 (the owner): + and - are for now, Settings keeps the default (the original saved them)
+        steamOverrideBase = settings.getTargetSteamTemp();
+        {
+            // #228: never above STEAM_TEMP_MAX (140), whatever asks (+, HomeKit, a plugin)
+            const int t = static_cast<int>(temperature);
+            steamTempOverride = static_cast<float>(t > STEAM_TEMP_MAX ? STEAM_TEMP_MAX : t);
+        }
         break;
     case MODE_WATER:
-        settings.setTargetWaterTemp(static_cast<int>(temperature));
+        waterOverrideBase = settings.getTargetWaterTemp();
+        {
+            // #229: never above WATER_TEMP_MAX (100), whatever asks
+            const int t = static_cast<int>(temperature);
+            waterTempOverride = static_cast<float>(t > WATER_TEMP_MAX ? WATER_TEMP_MAX : t);
+        }
         break;
     case MODE_MANUAL:
         settings.setTargetManualTemp(static_cast<int>(temperature));
@@ -1023,6 +1104,8 @@ void Controller::setPidSettings() {
 #ifdef GAGGIMATE_MERGED
     extern void gmSetHeatUpCheck(bool on);
     gmSetHeatUpCheck(settings.isHeatUpCheck());
+    extern void gmSetShutdownTemp(float c);
+    gmSetShutdownTemp(static_cast<float>(settings.getShutdownTemp())); // #228
 #endif
 }
 
@@ -1142,9 +1225,11 @@ void Controller::updateControl() {
     bool handled = false;
     if (active && systemInfo.capabilities.pressure) {
         // Manual mode: the pump follows a live pressure target the user is
-        // riding, not a profile. Keyed on the MODE rather than the process type
-        // so there is no doubt which branch owns the pump here.
-        if (mode == MODE_MANUAL) {
+        // riding, not a profile. The manual shot only: a flush started in
+        // Manual mode runs the flush profile (the brew branch below), never at
+        // the slider's pressure (the owner, 2026-11-01: "i never want for
+        // slider to controll flush").
+        if (mode == MODE_MANUAL && proc->getType() == MODE_MANUAL) {
             relay.open = false; // no brew valve on this build
             pump.mode = PumpControlMode::Pressure;
             pump.pressure = getManualPressureTarget();
@@ -1182,6 +1267,16 @@ void Controller::updateControl() {
         pump.mode = PumpControlMode::Power;
         pump.power = active ? proc->getPumpValue() : 0;
     }
+#ifdef GAGGIMATE_MERGED
+    {
+        // The heater's feedforward (Kff) only while a shot runs, Manual or profile: never a flush, hot
+        // water or steam (#226, the owner). No brew valve on this machine to tell it (#225).
+        const bool shot = active && (proc->getType() == MODE_MANUAL ||
+                                     (proc->getType() == MODE_BREW && !static_cast<BrewProcess *>(proc)->isFlush));
+        extern void gmSetHeaterShot(bool on);
+        gmSetHeaterShot(shot);
+    }
+#endif
 
     // Only send components that changed since the last update. The controller is
     // stateful and every message is acknowledged, so re-sending unchanged values
@@ -1213,6 +1308,18 @@ void Controller::activate() {
     ESP_LOGI("Controller", "activate(): mode=%d", getMode());
     if (isActive())
         return;
+    // #223 (owner): a profile that stops by weight only never starts without the scale; refused before the tare (B6)
+    if (mode == MODE_BREW && profileManager->getSelectedProfile().needsScale() && !isVolumetricAvailable()) {
+        dlzDebugLine("BREW refused: '%s' stops by weight, no scale", profileManager->getSelectedProfile().label.c_str());
+        brewRefusedSeq = brewRefusedSeq + 1;
+        return;
+    }
+    // 985 (the owner): STOP AT needs the scale too; with STOP AT off, Manual starts without it
+    if (mode == MODE_MANUAL && getManualWeightTarget() > 0.0f && !isVolumetricAvailable()) {
+        dlzDebugLine("MANUAL refused: STOP AT is on, no scale");
+        brewRefusedSeq = brewRefusedSeq + 1;
+        return;
+    }
     clear();
     comms.tare();
     // NOTE for manual mode: this block is what points onVolumetricMeasurement()
@@ -1302,6 +1409,13 @@ void Controller::deactivateLocked(std::vector<const char *> &events) {
     lastProcess = currentProcess;
     currentProcess = nullptr;
     lastProcess->end(); // stamp the end time; see Process::end
+    {
+        const unsigned long ran = millis() - processStartedAt;
+        // a flush is a brew process: named as its START line names it (REVIEW_980.md L3)
+        const bool flush = lastProcess->getType() == MODE_BREW && static_cast<BrewProcess *>(lastProcess)->isFlush;
+        dlzDebugLine("STOP %s after %lu.%lu s", flush ? "flush" : dlzModeName(lastProcess->getType()), ran / 1000,
+                     (ran % 1000) / 100); // (#205)
+    }
     applyConnectionPriority(); // shot ended -> relaxed BLE interval
     if (lastProcess->getType() == MODE_BREW) {
         events.push_back("controller:brew:end");
@@ -1386,6 +1500,13 @@ void Controller::setMode(int newMode) {
     Event modeEvent = pluginManager->trigger("controller:mode:change", "value", newMode);
     mode = modeEvent.getInt("value");
     if (mode == MODE_STANDBY && previousMode != MODE_STANDBY) {
+        // #227 (the owner): steam and hot water + / - last the session; standby (or a restart) resets them
+        steamTempOverride = 0.0f;
+        waterTempOverride = 0.0f;
+    }
+    if (mode != previousMode)
+        dlzDebugLine("MODE %s -> %s", dlzModeName(previousMode), dlzModeName(mode)); // (#205)
+    if (mode == MODE_STANDBY && previousMode != MODE_STANDBY) {
         wakeMode = previousMode == MODE_MANUAL ? MODE_MANUAL : MODE_BREW;
     }
     steamReady = false;
@@ -1404,6 +1525,7 @@ void Controller::onTempRead(float temperature) {
 void Controller::updateLastAction() { lastAction = millis(); }
 
 void Controller::onOTAUpdate() {
+    dlzDebugLine("UPDATE started: Standby"); // (#205)
     activateStandby();
     updating = true;
 }
@@ -1456,10 +1578,14 @@ bool Controller::isBluetoothScaleHealthy() const {
 void Controller::onFlush() {
     // Allocate outside the lock; reachable from the UI, AsyncTCP and BLE tasks (GM-147).
     auto *flush = new BrewProcess(FLUSH_PROFILE, ProcessTarget::TIME, settings.getBrewDelay());
+    flush->isFlush = true;
     std::vector<const char *> events;
     {
         std::lock_guard<std::recursive_mutex> guard(processMutex);
-        if (isActiveLocked()) {
+        // Refused (something runs, or updating, an error, autotune): nothing cleared, no brew:start.
+        // The ready check came only in startProcessLocked, after the clear, so a refused flush wiped a
+        // finished shot's numbers and fired brew:start (scale tare, MQTT, history) for nothing.
+        if (isActiveLocked() || !isReady()) {
             delete flush;
             return;
         }
@@ -1562,8 +1688,8 @@ void Controller::handleProfileButton(int buttonStatus, String id) {
             return;
         }
         std::vector<String> profileIds = profileManager->listProfiles();
-        if (std::find(profileIds.begin(), profileIds.end(), id) != profileIds.end()) {
-            profileManager->selectProfile(id);
+        // only the asked profile is started: one that doesn't load starts nothing (R2-6)
+        if (std::find(profileIds.begin(), profileIds.end(), id) != profileIds.end() && profileManager->selectProfile(id)) {
             activate();
         }
     }

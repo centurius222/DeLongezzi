@@ -1,0 +1,108 @@
+{
+  "id": "t58gniNV6O",
+  "label": "Medium 18g 1:2",
+  "type": "standard",
+  "description": "",
+  "temperature": 93,
+  "favorite": true,
+  "selected": false,
+  "utility": false,
+  "phases": [
+    {
+      "name": "Pre-infusion",
+      "phase": "preinfusion",
+      "valve": 1,
+      "duration": 3,
+      "temperature": 0,
+      "stopBy": "time",
+      "transition": {
+        "type": "instant",
+        "duration": 0,
+        "adaptive": false
+      },
+      "pump": {
+        "target": "pressure",
+        "pressure": 5,
+        "flow": 0
+      }
+    },
+    {
+      "name": "Bloom",
+      "phase": "preinfusion",
+      "valve": 1,
+      "duration": 7,
+      "temperature": 0,
+      "stopBy": "time",
+      "transition": {
+        "type": "instant",
+        "duration": 0,
+        "adaptive": false
+      },
+      "pump": 0
+    },
+    {
+      "name": "Pressurise",
+      "phase": "brew",
+      "valve": 1,
+      "duration": 180,
+      "temperature": 0,
+      "stopBy": "weight",
+      "transition": {
+        "type": "instant",
+        "duration": 0,
+        "adaptive": false
+      },
+      "pump": {
+        "target": "pressure",
+        "pressure": 9,
+        "flow": 0
+      },
+      "targets": [
+        {
+          "type": "volumetric",
+          "operator": "gte",
+          "value": 20
+        }
+      ]
+    },
+    {
+      "name": "Ramp down",
+      "phase": "brew",
+      "valve": 1,
+      "duration": 180,
+      "temperature": 0,
+      "stopBy": "weight",
+      "transition": {
+        "type": "instant",
+        "duration": 0,
+        "adaptive": false
+      },
+      "pump": {
+        "target": "pressure",
+        "pressure": 5,
+        "flow": 0
+      },
+      "targets": [
+        {
+          "type": "volumetric",
+          "operator": "gte",
+          "value": 36
+        }
+      ]
+    },
+    {
+      "name": "Hammer",
+      "phase": "brew",
+      "valve": 0,
+      "duration": 1,
+      "temperature": 0,
+      "stopBy": "time",
+      "transition": {
+        "type": "instant",
+        "duration": 0,
+        "adaptive": false
+      },
+      "pump": 100
+    }
+  ]
+}

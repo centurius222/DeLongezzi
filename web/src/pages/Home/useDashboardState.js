@@ -28,6 +28,14 @@ effect(() => {
   const pending = pendingRun.value;
   if (pending && !!status.value.process?.a === pending.active) pendingRun.value = null; // confirmed
 });
+// #223 (review B7): BREW refused by the machine (weight only, no scale): no 6.5 s of "starting"
+let refusedSeen = null;
+effect(() => {
+  const br = status.value?.brewRefused;
+  if (typeof br !== 'number') return;
+  if (refusedSeen !== null && br > refusedSeen && pendingRun.peek()?.active) pendingRun.value = null;
+  refusedSeen = br;
+});
 // While a tap waits for the machine, <html data-machine-waiting> (style.css: the brew button pulses).
 effect(() => {
   const waiting = !!pendingMode.value || !!pendingRun.value;
@@ -54,9 +62,27 @@ function sendUntil(apiService, message, confirmed, giveUp, timers, resend = true
   ];
 }
 
+// A mode change: shown at once, sent again until the machine confirms it. The mode tabs and the
+// menu's Back to Front (components/Navigation.jsx) both go through here.
+export function requestMode(apiService, next) {
+  pendingMode.value = { mode: next, at: Date.now() };
+  const done = () => pendingMode.peek()?.mode !== next;
+  resendTimers = sendUntil(
+    apiService,
+    { tp: 'req:change-mode', mode: next },
+    done,
+    () => done() || (pendingMode.value = null),
+    resendTimers,
+  );
+}
+
 export function useDashboardState() {
   const apiService = useContext(ApiServiceContext);
   const [isFlushing, setIsFlushing] = useState(false);
+  // When this page asked for its flush (Template V2): the panel lights FLUSH until the status shows
+  // the flush or 2 s pass, so a refused flush never stays lit (re-checked at each status tick).
+  const [flushAskedAt, setFlushAskedAt] = useState(0);
+  const flushAsked = isFlushing && Date.now() - flushAskedAt < 2000;
 
   const s = status.value;
   const caps = capabilities.value;
@@ -113,15 +139,11 @@ export function useDashboardState() {
   };
 
   const changeMode = next => {
-    pendingMode.value = { mode: next, at: Date.now() };
-    const done = () => pendingMode.peek()?.mode !== next;
-    resendTimers = sendUntil(
-      apiService,
-      { tp: 'req:change-mode', mode: next },
-      done,
-      () => done() || (pendingMode.value = null),
-      resendTimers,
-    );
+    // The machine's mode change stops and clears a flush, so this page's flush is over too. Left
+    // on, Flush stayed greyed (V1's dashboard stays mounted across Brew, Steam and Water) and the
+    // next manual Stop cleared that shot (deactivate below).
+    setIsFlushing(false);
+    requestMode(apiService, next);
   };
 
   // Full sleep: stop any running process, clear state, drop to standby mode.
@@ -166,8 +188,13 @@ export function useDashboardState() {
   const startFlush = () => {
     if (isFlushing) return;
     setIsFlushing(true);
+    setFlushAskedAt(Date.now());
     apiService.request({ tp: 'req:flush:start' }).catch(() => setIsFlushing(false));
   };
+  // One Stop, never resent (Template V2's FLUSH in steam): a resent Stop goes on until the status
+  // shows nothing running, so it would end the flush that starts right after it, or the steam
+  // process started again after an early stop. Every other Stop keeps its resend (deactivate).
+  const stopOnce = () => send('req:process:deactivate');
 
   // Pressure is live (updateControl reads it every cycle); weight is read once
   // when the shot starts, so changing it mid-shot is deliberately inert.
@@ -206,6 +233,7 @@ export function useDashboardState() {
     currentCoffeeVolume: s.currentCoffeeVolume ?? 0,
     targetWeight: s.targetWeight,
     volumetricAvailable: s.volumetricAvailable,
+    brewRefused: s.brewRefused || 0, // #223
     brewTarget: !!s.brewTarget,
     grindTarget: s.grindTarget,
     grindTargetDuration: s.grindTargetDuration,
@@ -233,11 +261,13 @@ export function useDashboardState() {
     fullTankDistance,
     // action state
     isFlushing,
+    flushAsked,
     // handlers
     changeMode,
     goStandby,
     activate,
     deactivate,
+    stopOnce,
     clear,
     startFlush,
     raiseTemp,

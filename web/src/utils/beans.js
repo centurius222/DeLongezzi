@@ -90,13 +90,16 @@ export const daysOffRoast = (b, when = new Date()) => {
 };
 export const offRoastText = n => (n == null ? '' : `${n} day${n === 1 ? '' : 's'} off roast`);
 
+// null: the list didn't come (a busy machine, Wi-Fi), not "no bags" (REVIEW_980.md R6-1: a new
+// bag saved then wrote a list holding only itself over every saved bag)
 export async function loadBeans() {
   try {
     const r = await fetch('/api/beans', { cache: 'no-store' });
-    const list = r.ok ? await r.json() : [];
-    return Array.isArray(list) ? list : [];
+    if (!r.ok) return null;
+    const list = await r.json();
+    return Array.isArray(list) ? list : null;
   } catch {
-    return [];
+    return null;
   }
 }
 export async function saveBeans(list) {

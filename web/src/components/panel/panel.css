@@ -1,0 +1,716 @@
+/* Template V2's panel (components/panel, TEMPLATE_V2_972_UPDATED.md point 9): the theme's picture
+   shown whole, its parts placed on it in layout px (1586 x 992). */
+
+/* The displays' default numbers, our own small font. The other fonts: customFonts.css. */
+@font-face {
+  font-family: 'DeLongezzi Dots';
+  src: url('../../assets/fonts/dots.woff') format('woff');
+  font-display: block;
+}
+.panel-root {
+  position: fixed;
+  inset: 0;
+  z-index: 10; /* the safety alert stays above it (style.css) */
+  overflow: hidden;
+  background: var(--bars, #0b0b0b);
+  -webkit-tap-highlight-color: transparent;
+}
+.panel-stage {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 1586px;
+  height: 992px;
+  transform-origin: 0 0;
+}
+/* The theme's picture, drawn once at the screen's size (PLAN_979.md #186): inside the scaled
+   stage it was stretched to 1586 px and then shrunk to the screen, two resizes (the owner's
+   screenshots: the panel 19.5 vs a Chrome tab 24.2 sharpness at the same size). Same place and
+   size as the stage (PanelStage.jsx), on whole device pixels; the parts stay on the stage. */
+.panel-picture {
+  position: absolute;
+  pointer-events: none;
+  background: var(--pack-picture) 0 0 / 100% 100% no-repeat;
+}
+/* Offline or a machine error: the panel dims and its buttons are off (SETTINGS still works). */
+.panel-dead .panel-stage,
+.panel-dead .panel-picture {
+  filter: brightness(0.45) saturate(0.6);
+}
+.panel-offline {
+  position: absolute;
+  left: 50%;
+  top: 12px;
+  transform: translateX(-50%);
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: rgba(160, 20, 20, 0.85);
+  color: #fff;
+  font:
+    700 14px/1.2 system-ui,
+    sans-serif;
+  letter-spacing: 0.04em;
+  pointer-events: none;
+}
+
+.panel-part {
+  position: absolute;
+  pointer-events: none;
+}
+.panel-clip {
+  overflow: hidden;
+}
+.panel-canvas {
+  position: absolute;
+  pointer-events: none;
+}
+.panel-screen {
+  mix-blend-mode: screen;
+}
+
+/* A button: its own piece of the picture; pressed, that piece is pushed in. Quick taps on TEMP +
+   or STOP AT + don't zoom the page on iOS. */
+.panel-btn {
+  position: absolute;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  cursor: pointer;
+  pointer-events: auto;
+  background: var(--pack-picture) no-repeat;
+  background-size: 1586px 992px;
+  transition:
+    transform 80ms,
+    filter 80ms,
+    box-shadow 80ms;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+.panel-btn.panel-held {
+  transform: translateY(1px) scale(0.975);
+  filter: brightness(0.9);
+  box-shadow:
+    inset 0 3px 9px rgba(0, 0, 0, 0.5),
+    inset 0 -1px 2px rgba(255, 255, 255, 0.25);
+}
+.panel-btn:focus {
+  outline: none;
+}
+.panel-btn:focus-visible {
+  outline: 2px solid rgba(255, 255, 255, 0.6);
+  outline-offset: 2px;
+}
+/* disabled: no press, switched off rather than darkened (the owner, 2026-11-02: on the chrome
+   theme half brightness "looks ugly", a dirty grey patch): the metal a little flatter, the words
+   faded to a third; dim: darkened, still works */
+.panel-btn:disabled {
+  cursor: default;
+  pointer-events: none;
+  filter: contrast(0.8) saturate(0.7);
+}
+.panel-btn:disabled .panel-ink {
+  opacity: 0.33;
+}
+.panel-dim > .panel-btn {
+  filter: brightness(0.7);
+}
+.panel-dim .panel-ink {
+  opacity: 0.5;
+}
+canvas.panel-dim {
+  filter: brightness(0.5);
+}
+/* greyed out by the mode: looks off as a disabled one and doesn't push in; a press only says what
+   to press */
+.panel-btn.panel-blocked,
+.panel-btn.panel-blocked.panel-held {
+  transform: none;
+  box-shadow: none;
+  filter: contrast(0.8) saturate(0.7);
+}
+.panel-btn.panel-blocked .panel-ink {
+  opacity: 0.33;
+}
+/* lit: the words glow (STANDBY: its ring too); flash: they blink */
+.panel-lit {
+  opacity: 0;
+  transition: opacity 160ms;
+}
+.panel-on .panel-lit {
+  opacity: 1;
+}
+.panel-flash .panel-lit {
+  animation: panel-blink 0.9s ease-in-out infinite alternate;
+}
+@keyframes panel-blink {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0.15;
+  }
+}
+/* Every button's LED ring but BREW's (STANDBY's in its groove, the others' just outside the rim):
+   on while the button is on (and blinking with it), and while a finger is on the button (the
+   owner, 2026-11-02: "make all button glow whne i press them outside hlow like stand by"). */
+.panel-ring {
+  opacity: 0;
+  transition: opacity 200ms;
+}
+.panel-on > .panel-ring {
+  opacity: 1;
+}
+.panel-flash > .panel-ring {
+  animation: panel-blink 0.9s ease-in-out infinite alternate;
+}
+.panel-part:has(> .panel-btn:not(.panel-blocked).panel-held) > .panel-ring {
+  opacity: 1;
+  transition: none;
+  animation: none;
+}
+/* Letters lit while a finger is on a part that lights them (TARE's on TARE or the WEIGHT window,
+   STOP AT's on its window; PanelScreen `lights` / `litBy`): the same press as − and +'s rings, on
+   at once and fading out as they do (the owner, 2026-11-02: "make stop at and tare same light speed
+   as plus minus buttons") */
+.panel-lit[data-lit-by] {
+  transition: opacity 200ms;
+}
+.panel-stage:has([data-lights='tare']:not(.panel-blocked).panel-held) [data-lit-by='tare'],
+.panel-stage:has([data-lights='stop']:not(.panel-blocked).panel-held) [data-lit-by='stop'] {
+  opacity: 1;
+  transition: none;
+}
+/* A ring that draws itself (the theme's "Full ring at once" off, the default): when it lights, a
+   line runs once round from the top in half a second, then it stays lit (the owner, 2026-11-02).
+   − and + never draw theirs (PanelButton.jsx). --rx / --ry: the ring's centre on its canvas
+   (PanelButton.jsx ringCentre). Without @property the ring just comes on, at the half second. */
+@property --sweep {
+  syntax: '<angle>';
+  inherits: false;
+  initial-value: 0deg;
+}
+.panel-ring-draw {
+  -webkit-mask-image: conic-gradient(
+    from 0deg at var(--rx) var(--ry),
+    #000 var(--sweep),
+    transparent 0
+  );
+  mask-image: conic-gradient(from 0deg at var(--rx) var(--ry), #000 var(--sweep), transparent 0);
+}
+.panel-on > .panel-ring.panel-ring-draw,
+.panel-part:has(> .panel-btn:not(.panel-blocked).panel-held) > .panel-ring.panel-ring-draw {
+  animation: panel-ring-draw 0.5s ease-out forwards;
+}
+.panel-flash > .panel-ring.panel-ring-draw {
+  animation:
+    panel-ring-draw 0.5s ease-out forwards,
+    panel-blink 0.9s ease-in-out 0.5s infinite alternate;
+}
+@keyframes panel-ring-draw {
+  from {
+    --sweep: 0deg;
+  }
+  to {
+    --sweep: 360deg;
+  }
+}
+/* Ring effect "Rainbow" (PLAN_977.md #148): the lit ring turns round its centre, so its rainbow
+   circles, every 4 s, as long as it is lit (after drawing itself, and with its blink). */
+.panel-ring-rainbow {
+  transform-origin: var(--rx) var(--ry);
+}
+.panel-on > .panel-ring.panel-ring-rainbow,
+.panel-part:has(> .panel-btn:not(.panel-blocked).panel-held) > .panel-ring.panel-ring-rainbow {
+  animation: panel-ring-spin 4s linear infinite;
+}
+.panel-on > .panel-ring.panel-ring-draw.panel-ring-rainbow,
+.panel-part:has(> .panel-btn:not(.panel-blocked).panel-held)
+  > .panel-ring.panel-ring-draw.panel-ring-rainbow {
+  animation:
+    panel-ring-draw 0.5s ease-out forwards,
+    panel-ring-spin 4s linear infinite;
+}
+.panel-flash > .panel-ring.panel-ring-rainbow {
+  animation:
+    panel-blink 0.9s ease-in-out infinite alternate,
+    panel-ring-spin 4s linear infinite;
+}
+.panel-flash > .panel-ring.panel-ring-draw.panel-ring-rainbow {
+  animation:
+    panel-ring-draw 0.5s ease-out forwards,
+    panel-blink 0.9s ease-in-out 0.5s infinite alternate,
+    panel-ring-spin 4s linear infinite;
+}
+@keyframes panel-ring-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+/* Ring effects "Fizzy" and "Neon pulse" (#149): an extra layer round the lit ring, shown while the
+   ring is (lit, or a finger on the button). Fizzy: its bubbles rise off the ring and fade, again
+   and again, the second layer half a beat later. Neon pulse: a halo that swells and fades slowly. */
+.panel-fx {
+  opacity: 0;
+  transition: opacity 200ms;
+  transform-origin: var(--rx) var(--ry);
+}
+.panel-on > .panel-fx-fizzy,
+.panel-part:has(> .panel-btn:not(.panel-blocked).panel-held) > .panel-fx-fizzy {
+  animation: panel-fizz 1.4s ease-out infinite;
+}
+.panel-on > .panel-fx-fizzy.panel-fx-1,
+.panel-part:has(> .panel-btn:not(.panel-blocked).panel-held) > .panel-fx-fizzy.panel-fx-1 {
+  animation-delay: -0.7s;
+}
+@keyframes panel-fizz {
+  from {
+    opacity: 1;
+    transform: scale(0.97);
+  }
+  to {
+    opacity: 0;
+    transform: scale(1.22);
+  }
+}
+.panel-on > .panel-fx-pulse,
+.panel-part:has(> .panel-btn:not(.panel-blocked).panel-held) > .panel-fx-pulse {
+  animation: panel-neon-pulse 1.6s ease-in-out infinite alternate;
+}
+@keyframes panel-neon-pulse {
+  from {
+    opacity: 0.15;
+    transform: scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1.04);
+  }
+}
+/* Ring effect "Liquid" (#150): its two wavy lines turn opposite ways while lit (and blink with a
+   blinking button, as a plain ring does). */
+.panel-on > .panel-fx-liquid,
+.panel-part:has(> .panel-btn:not(.panel-blocked).panel-held) > .panel-fx-liquid {
+  opacity: 1;
+  animation: panel-ring-spin 7s linear infinite;
+}
+.panel-on > .panel-fx-liquid.panel-fx-1,
+.panel-part:has(> .panel-btn:not(.panel-blocked).panel-held) > .panel-fx-liquid.panel-fx-1 {
+  animation: panel-ring-spin-back 5s linear infinite;
+}
+.panel-flash > .panel-fx-liquid {
+  animation:
+    panel-ring-spin 7s linear infinite,
+    panel-blink 0.9s ease-in-out infinite alternate;
+}
+.panel-flash > .panel-fx-liquid.panel-fx-1 {
+  animation:
+    panel-ring-spin-back 5s linear infinite,
+    panel-blink 0.9s ease-in-out infinite alternate;
+}
+@keyframes panel-ring-spin-back {
+  to {
+    transform: rotate(-360deg);
+  }
+}
+/* Ring effect "Dots" (#151): the bright head and its tail hop round the LED dots, one dot (1/24
+   of a turn) at a time, a turn in 2.4 s, while lit (and blink with a blinking button). */
+.panel-on > .panel-fx-dots,
+.panel-part:has(> .panel-btn:not(.panel-blocked).panel-held) > .panel-fx-dots {
+  opacity: 1;
+  animation: panel-ring-spin 2.4s steps(24) infinite;
+}
+.panel-flash > .panel-fx-dots {
+  animation:
+    panel-ring-spin 2.4s steps(24) infinite,
+    panel-blink 0.9s ease-in-out infinite alternate;
+}
+/* Ring effect "Sonar" (#152): three thin rings ripple out from the lit ring and fade, a third of
+   a beat apart. */
+.panel-on > .panel-fx-sonar,
+.panel-part:has(> .panel-btn:not(.panel-blocked).panel-held) > .panel-fx-sonar {
+  animation: panel-sonar 2.1s ease-out infinite;
+}
+.panel-on > .panel-fx-sonar.panel-fx-1,
+.panel-part:has(> .panel-btn:not(.panel-blocked).panel-held) > .panel-fx-sonar.panel-fx-1 {
+  animation-delay: -0.7s;
+}
+.panel-on > .panel-fx-sonar.panel-fx-2,
+.panel-part:has(> .panel-btn:not(.panel-blocked).panel-held) > .panel-fx-sonar.panel-fx-2 {
+  animation-delay: -1.4s;
+}
+@keyframes panel-sonar {
+  from {
+    opacity: 0.9;
+    transform: scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: scale(1.3);
+  }
+}
+/* "Electric" (#152): three jagged crackles over a faint halo; one shows at a time, for 0.12 s, in
+   turn, each turned another way each time, so it flickers round the ring. */
+.panel-on > .panel-fx-electric,
+.panel-part:has(> .panel-btn:not(.panel-blocked).panel-held) > .panel-fx-electric {
+  animation: panel-zap 1.08s steps(1) infinite;
+}
+.panel-on > .panel-fx-electric.panel-fx-1,
+.panel-part:has(> .panel-btn:not(.panel-blocked).panel-held) > .panel-fx-electric.panel-fx-1 {
+  animation-delay: -0.12s;
+}
+.panel-on > .panel-fx-electric.panel-fx-2,
+.panel-part:has(> .panel-btn:not(.panel-blocked).panel-held) > .panel-fx-electric.panel-fx-2 {
+  animation-delay: -0.24s;
+}
+@keyframes panel-zap {
+  0% {
+    opacity: 1;
+    transform: rotate(0deg);
+  }
+  11.11% {
+    opacity: 0;
+  }
+  33.33% {
+    opacity: 1;
+    transform: rotate(133deg);
+  }
+  44.44% {
+    opacity: 0;
+  }
+  66.67% {
+    opacity: 1;
+    transform: rotate(251deg);
+  }
+  77.78% {
+    opacity: 0;
+  }
+}
+/* "Comet" (#152): a bright head with a long fading tail races round a faint ring. */
+.panel-on > .panel-fx-comet,
+.panel-part:has(> .panel-btn:not(.panel-blocked).panel-held) > .panel-fx-comet {
+  opacity: 1;
+  animation: panel-ring-spin 1.5s linear infinite;
+}
+/* "Fire" (#152, #157): four layers of flames (the version the owner chose: "yes this one"). Each
+   fades in and out in two pairs, one brightening as its partner dims by as much, so the brightness
+   stays level ("can you remove pulese out of it"); and, apart from that, each stretches and leans a
+   little on its own slower, unrelated beat, so a layer never grows just as it shows ("it pulls one
+   frame out bigger"). */
+.panel-on > .panel-fx-fire,
+.panel-part:has(> .panel-btn:not(.panel-blocked).panel-held) > .panel-fx-fire {
+  animation:
+    panel-flame-fade 0.9s ease-in-out infinite alternate,
+    panel-flame-sway 1.7s ease-in-out 0s infinite alternate;
+}
+.panel-on > .panel-fx-fire.panel-fx-1,
+.panel-part:has(> .panel-btn:not(.panel-blocked).panel-held) > .panel-fx-fire.panel-fx-1 {
+  animation:
+    panel-flame-fade 0.9s ease-in-out infinite alternate-reverse,
+    panel-flame-sway 2.3s ease-in-out -0.8s infinite alternate;
+}
+.panel-on > .panel-fx-fire.panel-fx-2,
+.panel-part:has(> .panel-btn:not(.panel-blocked).panel-held) > .panel-fx-fire.panel-fx-2 {
+  animation:
+    panel-flame-fade 1.13s ease-in-out -0.4s infinite alternate,
+    panel-flame-sway 1.9s ease-in-out -1.1s infinite alternate;
+}
+.panel-on > .panel-fx-fire.panel-fx-3,
+.panel-part:has(> .panel-btn:not(.panel-blocked).panel-held) > .panel-fx-fire.panel-fx-3 {
+  animation:
+    panel-flame-fade 1.13s ease-in-out -0.4s infinite alternate-reverse,
+    panel-flame-sway 2.9s ease-in-out -0.3s infinite alternate;
+}
+@keyframes panel-flame-fade {
+  from {
+    opacity: 0.25;
+  }
+  to {
+    opacity: 0.85;
+  }
+}
+@keyframes panel-flame-sway {
+  from {
+    transform: scale(0.995) rotate(-2.4deg);
+  }
+  to {
+    transform: scale(1.015) rotate(2.4deg);
+  }
+}
+.panel-flash > .panel-fx-comet {
+  animation:
+    panel-ring-spin 1.5s linear infinite,
+    panel-blink 0.9s ease-in-out infinite alternate;
+}
+/* TEMP off its target: a slow pulse */
+.panel-pulse {
+  animation: panel-pulse 1.8s ease-in-out infinite;
+}
+@keyframes panel-pulse {
+  50% {
+    opacity: 0.55;
+  }
+}
+
+/* BREW: the brew video fills the round button; the time over it */
+.panel-brew {
+  overflow: hidden;
+}
+.panel-brew-art {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.panel-brew-time {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  font-size: 92px;
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  text-shadow: 0 0 8px rgba(0, 0, 0, 0.6);
+  pointer-events: none;
+}
+
+/* The chart: in screen px (PanelChart.jsx), its text sized by V1's rule (customTheme.css, which
+   only acts on V1's Manual screen): at its own size on a big screen, shrinking with a small one,
+   never below 65 %. Enlarged it lies over the parts below the top buttons. */
+.panel-chart {
+  position: absolute;
+  box-sizing: border-box;
+  transform-origin: 0 0;
+  padding: 4px 6px 4px 4px;
+  overflow: hidden;
+  border-radius: 4px;
+  background: rgba(8, 10, 14, 0.55);
+  cursor: zoom-in;
+  pointer-events: auto;
+}
+.panel-chart-big {
+  z-index: 20;
+  cursor: zoom-out;
+  background: rgba(8, 6, 4, 0.96);
+  box-shadow: 0 0 0 1px rgba(255, 220, 170, 0.25);
+}
+.panel-chart > div:first-child {
+  --cz: clamp(0.65, var(--s), 1);
+  transform: scale(var(--cz));
+  transform-origin: 0 0;
+  width: calc(100% / var(--cz));
+  height: calc(100% / var(--cz));
+}
+
+/* A display that works as a button (WEIGHT: tare; STOP AT: on and off): a plain touch area */
+.panel-hotspot {
+  position: absolute;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  pointer-events: auto;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+.panel-hotspot:focus {
+  outline: none;
+}
+.panel-hotspot:disabled {
+  cursor: default;
+  pointer-events: none;
+}
+
+/* The logo: the picture's own, no glow; while the pointer is on its touch area, a thin short line
+   runs round its groove (PanelParts.jsx PanelLogo; the owner, 2026-11-02); paused and hidden
+   otherwise */
+.panel-logo {
+  position: absolute;
+  pointer-events: auto;
+}
+.panel-logo-run {
+  position: absolute;
+  overflow: visible;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 200ms;
+}
+.panel-logo-dash {
+  fill: none;
+  stroke: var(--color-primary, #ff9a1a);
+  stroke-width: 1.2;
+  stroke-linecap: round;
+  stroke-dasharray: 6 94;
+  animation: panel-logo-run 2.5s linear infinite paused;
+}
+[data-slot='logo']:hover + .panel-logo-run {
+  opacity: 1;
+}
+[data-slot='logo']:hover + .panel-logo-run .panel-logo-dash {
+  animation-play-state: running;
+}
+@keyframes panel-logo-run {
+  to {
+    stroke-dashoffset: -100;
+  }
+}
+
+/* The note over BREW */
+.panel-note {
+  position: absolute;
+  z-index: 6;
+  transform: translate(-50%, -50%);
+  padding: 16px 26px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 16px;
+  background: rgba(12, 12, 14, 0.86);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.55);
+  color: #fff;
+  font:
+    700 28px/1.2 system-ui,
+    sans-serif;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+/* The pressure slider (PanelSlider.jsx): the knob, one picture for every V2 theme, slides along the
+   slot; only its grip takes a drag, and every move of it. */
+.panel-knob {
+  position: absolute;
+  background: 0 0 / 100% 100% no-repeat;
+  pointer-events: none;
+  /* its motion trail (10-39 % of the picture, left of the knob) shows only its last few px, fading
+     into the knob: on a bright picture the whole trail showed past the track's end (PLAN_978.md
+     #159). The fade is round, as the knob's left end, not a straight line ("it coud be little
+     rounder on shadow"): an oval round the knob's middle for its left half, the right half whole. */
+  -webkit-mask-image:
+    radial-gradient(ellipse 31% 72% at 64% 50%, #000 82%, transparent 100%),
+    linear-gradient(to right, transparent 64%, #000 64%);
+  mask-image:
+    radial-gradient(ellipse 31% 72% at 64% 50%, #000 82%, transparent 100%),
+    linear-gradient(to right, transparent 64%, #000 64%);
+}
+/* the trail's own layer (PanelSlider): only where the knob's round fade leaves off, left of the
+   knob's middle, so the two together are the picture as it is; clipped to the track's channel */
+.panel-knob.panel-knob-trail {
+  -webkit-mask-image:
+    radial-gradient(ellipse 31% 72% at 64% 50%, transparent 82%, #000 100%),
+    linear-gradient(to right, #000 64%, transparent 64%);
+  mask-image:
+    radial-gradient(ellipse 31% 72% at 64% 50%, transparent 82%, #000 100%),
+    linear-gradient(to right, #000 64%, transparent 64%);
+  -webkit-mask-composite: source-in;
+  mask-composite: intersect;
+}
+.panel-knob.panel-dim {
+  filter: brightness(0.6);
+}
+.panel-slider-grip {
+  position: absolute;
+  border-radius: 19px;
+  pointer-events: auto;
+  cursor: grab;
+  touch-action: none;
+}
+.panel-slider-grip:active {
+  cursor: grabbing;
+}
+.panel-dead .panel-slider-grip {
+  pointer-events: none;
+  cursor: default;
+}
+
+/* PROFILES' window (PanelProfiles.jsx): dark, over the panel, the profile names to pick from */
+.panel-sheet {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.55);
+}
+.panel-sheet-box {
+  display: flex;
+  flex-direction: column;
+  width: 760px;
+  max-height: 780px;
+  padding: 20px 24px 24px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 22px;
+  background: rgba(10, 10, 12, 0.95);
+  box-shadow: 0 18px 60px rgba(0, 0, 0, 0.7);
+  color: #fff;
+  font-family: system-ui, sans-serif;
+}
+.panel-sheet-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 4px 14px 8px;
+  font-size: 34px;
+  font-weight: 700;
+}
+.panel-sheet-close {
+  width: 64px;
+  height: 64px;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.1);
+  color: #fff;
+  font-size: 42px;
+  line-height: 1;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.panel-sheet-list {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+}
+.panel-sheet-item {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  width: 100%;
+  min-height: 72px;
+  padding: 0 18px;
+  border: 0;
+  border-radius: 14px;
+  background: transparent;
+  color: #fff;
+  font-size: 32px;
+  text-align: left;
+  cursor: pointer;
+}
+.panel-sheet-item + .panel-sheet-item {
+  margin-top: 4px;
+}
+.panel-sheet-item:active {
+  background: rgba(255, 255, 255, 0.12);
+}
+.panel-sheet-on {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--color-primary, #ff9a1a);
+  font-weight: 700;
+}
+.panel-sheet-check {
+  flex: none;
+  width: 32px;
+}
+.panel-sheet-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.panel-sheet-msg {
+  padding: 24px 8px;
+  color: rgba(255, 255, 255, 0.7);
+  font-size: 28px;
+}

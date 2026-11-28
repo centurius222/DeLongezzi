@@ -100,6 +100,8 @@ export const PHASE_EXIT_REASON_LABELS = {
   5: 'Duration',
   6: 'Safety timeout',
   7: 'Aborted',
+  8: 'Scale lost', // #223
+  9: 'No weight rise',
 };
 
 // Parse phase transitions from v5+ headers

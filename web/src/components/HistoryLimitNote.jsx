@@ -24,7 +24,10 @@ export function HistoryLimitNote({ manualSwitch = false } = {}) {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: `saveManualShots=${on ? 1 : 0}`,
-    }).catch(() => setSaveManual(!on));
+    })
+      // a refusal flips it back too, not only a network error (REVIEW_980.md R6-5)
+      .then(r => r.ok || setSaveManual(!on))
+      .catch(() => setSaveManual(!on));
   };
   return (
     <div className='text-base-content/60 mb-4 flex flex-row flex-wrap items-center gap-x-4 gap-y-1 text-sm'>

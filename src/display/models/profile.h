@@ -12,6 +12,10 @@ enum class PumpTarget {
 };
 enum class PhaseType { PHASE_TYPE_PREINFUSION, PHASE_TYPE_BREW };
 enum class TransitionType { INSTANT, LINEAR, EASE_IN, EASE_OUT, EASE_IN_OUT };
+// #223 (owner 2026-11-20): how a phase stops: its time, its weight only (the time is then a safety limit), or
+// whichever comes first. A phase saved before this gets today's behaviour (deriveStopBy).
+enum class StopBy { TIME, WEIGHT, FIRST };
+constexpr float STOP_BY_SAFETY_S = 180.0f; // the safety limit a Weight phase gets
 
 // Why a phase ended; persisted as uint8_t in the .slog phase transitions, so values must stay stable.
 // NONE (0) doubles as "still running" and as the legacy/unknown value in old shot files.
@@ -24,6 +28,8 @@ enum class PhaseExitReason : uint8_t {
     DURATION = 5,          // phase duration elapsed
     SAFETY = 6,            // brew safety timeout (set by BrewProcess, not Phase::isFinished)
     ABORTED = 7,           // shot manually stopped before the process finished
+    SCALE_LOST = 8,        // #223: a weight-only shot stopped: no scale reading for 5 s
+    NO_WEIGHT_RISE = 9,    // #223: a weight-only shot stopped: the weight didn't rise 1 g in 15 s of pumping
 };
 
 struct Target {
@@ -62,6 +68,11 @@ struct Phase {
     Transition transition;
     PumpAdvanced pumpAdvanced;
     std::vector<Target> targets;
+    StopBy stopBy = StopBy::TIME; // #223
+
+    // #223: the weight counts (Weight or Whichever first) / the shot needs the scale (Weight)
+    bool countsWeight() const { return stopBy != StopBy::TIME && hasVolumetricTarget(); }
+    bool needsScale() const { return stopBy == StopBy::WEIGHT && hasVolumetricTarget(); }
 
     bool hasVolumetricTarget() const {
         for (const auto &target : targets) {
@@ -93,13 +104,12 @@ struct Phase {
 
     // Returns the reason the phase finished, or PhaseExitReason::NONE if it is still running.
     PhaseExitReason isFinished(bool enableVolumetric, float volume, float time_in_phase, float current_flow,
-                               float current_pressure, float water_pumped, String type) const {
-        bool volumetricTested = false;
+                               float current_pressure, float water_pumped) const {
         for (const auto &target : targets) {
             switch (target.type) {
             case TargetType::TARGET_TYPE_VOLUMETRIC:
-                volumetricTested = enableVolumetric;
-                if (enableVolumetric && target.isReached(volume)) {
+                // #223: a Time phase ignores its weight
+                if (stopBy != StopBy::TIME && enableVolumetric && target.isReached(volume)) {
                     return PhaseExitReason::TARGET_VOLUMETRIC;
                 }
                 break;
@@ -120,10 +130,12 @@ struct Phase {
                 break;
             }
         }
-        if (type == "standard" && volumetricTested) {
+        if (time_in_phase <= duration) {
             return PhaseExitReason::NONE;
         }
-        return time_in_phase > duration ? PhaseExitReason::DURATION : PhaseExitReason::NONE;
+        // #223: by weight only, the time is the safety limit (the old Simple rule, 'no time while the weight
+        // stop is armed', is a Weight phase now)
+        return needsScale() ? PhaseExitReason::SAFETY : PhaseExitReason::DURATION;
     }
 
     void removeVolumetricTarget() {
@@ -150,7 +162,16 @@ struct Profile {
 
     bool isVolumetric() const {
         for (const auto &phase : phases) {
-            if (phase.hasVolumetricTarget()) {
+            if (phase.countsWeight()) { // #223
+                return true;
+            }
+        }
+        return false;
+    }
+
+    bool needsScale() const { // #223: a Weight phase: never starts or runs without the scale
+        for (const auto &phase : phases) {
+            if (phase.needsScale()) {
                 return true;
             }
         }
@@ -181,7 +202,7 @@ struct Profile {
     float getTotalVolume() const {
         float volume = 0.0;
         for (const auto &phase : phases) {
-            if (phase.hasVolumetricTarget()) {
+            if (phase.countsWeight()) { // #223
                 volume = phase.getVolumetricTarget().value;
             }
         }
@@ -212,7 +233,7 @@ struct Profile {
         float adjustedMax = max + amount;
         float adjustment = adjustedMax / max;
         for (auto &phase : phases) {
-            if (phase.hasVolumetricTarget() && phase.phase == PhaseType::PHASE_TYPE_BREW) {
+            if (phase.countsWeight() && phase.phase == PhaseType::PHASE_TYPE_BREW) { // #223
                 phase.adjustVolumetricTarget(adjustment);
             }
         }
@@ -226,6 +247,20 @@ struct Profile {
         }
     }
 };
+
+// #223: Stop by for a phase saved before it existed: today's behaviour. Advanced with a weight: whichever comes first;
+// Simple with a weight: by weight only (owner Q1), its time raised to the safety limit (review B5); no weight: time.
+inline void deriveStopBy(Phase &phase, const String &type) {
+    if (!phase.hasVolumetricTarget()) {
+        phase.stopBy = StopBy::TIME;
+    } else if (type == "standard") {
+        phase.stopBy = StopBy::WEIGHT;
+        if (phase.duration < STOP_BY_SAFETY_S)
+            phase.duration = STOP_BY_SAFETY_S;
+    } else {
+        phase.stopBy = StopBy::FIRST;
+    }
+}
 
 inline bool parseProfile(const JsonObject &obj, Profile &profile) {
     // Reject profiles missing the structural fields the rest of the system
@@ -336,6 +371,15 @@ inline bool parseProfile(const JsonObject &obj, Profile &profile) {
                 phase.targets.push_back(target);
             }
         }
+        const String stopBy = p["stopBy"] | ""; // #223
+        if (stopBy == "time")
+            phase.stopBy = StopBy::TIME;
+        else if (stopBy == "weight")
+            phase.stopBy = StopBy::WEIGHT;
+        else if (stopBy == "first")
+            phase.stopBy = StopBy::FIRST;
+        else
+            deriveStopBy(phase, profile.type);
 
         profile.phases.push_back(phase);
     }
@@ -367,6 +411,7 @@ inline void writeProfile(JsonObject &obj, const Profile &profile) {
         p["valve"] = phase.valve;
         p["duration"] = phase.duration;
         p["temperature"] = phase.temperature;
+        p["stopBy"] = phase.stopBy == StopBy::WEIGHT ? "weight" : phase.stopBy == StopBy::FIRST ? "first" : "time"; // #223
         auto transition = p["transition"].to<JsonObject>();
         switch (phase.transition.type) {
         case TransitionType::LINEAR:

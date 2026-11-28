@@ -33,6 +33,7 @@ void GaggiMateController::setup() {
     this->thermocouple = new Max31865Thermocouple(
         _config.maxCsPin, _config.maxMosiPin, _config.maxMisoPin, _config.maxSckPin, [this](float temperature) { /* noop */ },
         [this]() { thermalRunawayShutdown(); });
+    this->thermocouple->setMaxSafeTemp(shutdownTemp); // #228: the Settings value (160 until it arrives)
     this->heater = new Heater(
         this->thermocouple, _config.heaterPin, [this]() { thermalRunawayShutdown(); },
         [this](float Kp, float Ki, float Kd, float Kff) { _comms.sendAutotuneResult(Kp, Ki, Kd, Kff); },
@@ -106,9 +107,11 @@ void GaggiMateController::setup() {
     if (heater && _config.capabilites.dimming && _config.capabilites.pressure) {
         auto dimmedPump = static_cast<DimmedPump *>(pump);
         float *pumpFlowPtr = dimmedPump->getPumpFlowPtr();
-        int *valveStatusPtr = dimmedPump->getValveStatusPtr();
-
-        heater->setThermalFeedforward(pumpFlowPtr, 23.0f, valveStatusPtr);
+        // No brew valve on this machine (#225): Manual shots and flushes always report it closed
+        // (ManualProcess/PumpProcess isRelayActive false), so the feedforward never ran outside
+        // profile shots. Without a valve pointer it follows the pump flow while a shot runs
+        // (setHeaterShot from the display, #226).
+        heater->setThermalFeedforward(pumpFlowPtr, 23.0f, nullptr);
         heater->setFeedforwardScale(0.0f);
     }
     if (heater && _config.capabilites.dimming) {

@@ -29,7 +29,7 @@ button:disabled{background:#555;color:#ccc}
 <label for="s">Network name</label>
 <input id="s" name="wifiSsid" value="%SSID%" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
 <label for="p">Password</label>
-<input id="p" type="password" name="wifiPassword" placeholder="Saved - leave empty to keep" autocomplete="new-password" autocapitalize="off" autocorrect="off" spellcheck="false">
+<input id="p" type="password" name="wifiPassword" autocomplete="new-password" autocapitalize="off" autocorrect="off" spellcheck="false">
 <label class="note"><input type="checkbox" id="show" style="width:auto"> Show password</label>
 <p class="note">%LASTIPLINE%</p>
 <p class="big">After the restart it's on your home Wi-Fi at %FINDAT%.</p>

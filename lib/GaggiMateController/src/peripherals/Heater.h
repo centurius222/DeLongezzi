@@ -4,6 +4,7 @@
 #include "Max31855Thermocouple.h"
 #include "TemperatureSensor.h"
 #include <SimplePID/SimplePID.h>
+#include <atomic>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 
@@ -25,6 +26,9 @@ class Heater {
     void loop();
 
     void setSetpoint(float setpoint);
+    // A shot is running (Manual or profile, not a flush, hot water or steam): the feedforward's
+    // signal on a machine without a brew valve (#226)
+    void setShotActive(bool on) { shotActive = on; }
     float getSetpoint() { return setpoint; };
     float getDutyCycle() const { return output / TUNER_OUTPUT_SPAN * 100.0f; }
     void setTunings(float Kp, float Ki, float Kd);
@@ -87,6 +91,12 @@ class Heater {
     float temperature = 0.0f;
     float output = 0.0f;
     float setpoint = 0.0f;
+    // A target jump of this much in one step is a mode change: the PID starts fresh (#224)
+    static constexpr float PID_RESET_JUMP_C = 10.0f;
+    std::atomic<bool> pidResetPending{false};
+    std::atomic<bool> shotActive{false};
+    // The feedforward works up to this far over target (#226; the original: 1 C)
+    static constexpr float FF_OVER_TARGET_C = 5.0f;
     bool forcedOutput = false;
     float Kp = 2.4;
     float Ki = 40;
@@ -95,7 +105,6 @@ class Heater {
 
     bool relayStatus = false;
     unsigned long windowStartTime = 0;
-    unsigned long nextSwitchTime = 0;
 
     // Autotune variables
     bool startup = true;

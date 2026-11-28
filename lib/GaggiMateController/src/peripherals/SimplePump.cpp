@@ -30,19 +30,15 @@ void SimplePump::loop() {
         windowStartTime = msNow;
     }
 
-    // PWM relay output
+    // PWM relay output. No "msNow > nextSwitchTime" check any more (REVIEW_980.md R2-1): after 49.7
+    // days millis() wraps to 0, that check stayed false and the pump relay never switched again (stuck
+    // in whatever state it had). Upstream GaggiMate dropped it too.
     if (!relayStatus && static_cast<unsigned long>(output) > (msNow - windowStartTime)) {
-        if (msNow > nextSwitchTime) {
-            nextSwitchTime = msNow;
-            relayStatus = true;
-            digitalWrite(_pin, _pumpOn);
-        }
+        relayStatus = true;
+        digitalWrite(_pin, _pumpOn);
     } else if (relayStatus && static_cast<unsigned long>(output) < (msNow - windowStartTime)) {
-        if (msNow > nextSwitchTime) {
-            nextSwitchTime = msNow;
-            relayStatus = false;
-            digitalWrite(_pin, !_pumpOn);
-        }
+        relayStatus = false;
+        digitalWrite(_pin, !_pumpOn);
     }
 }
 

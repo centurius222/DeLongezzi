@@ -24,6 +24,9 @@ import {
 //   onClose  closed without a change
 export function BeanPicker({ current, onPick, onClose }) {
   const [beans, setBeans] = useState(null); // null while loading
+  // the saved bags didn't come: shown, with Try again, and nothing can be saved over them (R6-1)
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [loadTry, setLoadTry] = useState(0);
   const [sortBy, setSortBy] = useState('latest');
   const [pickedId, setPickedId] = useState(current?.id || '');
   const [adding, setAdding] = useState(false);
@@ -38,6 +41,10 @@ export function BeanPicker({ current, onPick, onClose }) {
 
   useEffect(() => {
     loadBeans().then(list => {
+      if (list === null) {
+        setLoadFailed(true);
+        return;
+      }
       setBeans(list);
       if (!list.length) setAdding(true);
       else if (!list.some(b => b.id === pickedId)) setPickedId(latest(list)[0]?.id || '');
@@ -52,7 +59,7 @@ export function BeanPicker({ current, onPick, onClose }) {
           process: last.process,
         }));
     });
-  }, []);
+  }, [loadTry]);
 
   useEffect(() => {
     const esc = e => e.key === 'Escape' && onClose();
@@ -79,6 +86,7 @@ export function BeanPicker({ current, onPick, onClose }) {
     }
   };
   const use = async (bag, base = beans) => {
+    if (!base) return; // the saved bags never came: nothing is written over them (R6-1)
     // count a use when the shot gets a different bag than it had
     const list = base.map(b =>
       b.id === bag.id && b.id !== current?.id ? { ...b, uses: (b.uses || 0) + 1 } : b,
@@ -94,6 +102,7 @@ export function BeanPicker({ current, onPick, onClose }) {
     if (!list.length) setAdding(true);
   };
   const saveBag = async () => {
+    if (beans === null) return; // (R6-1)
     const roaster = form.roasterPick === '__other' ? form.roaster.trim() : form.roasterPick;
     const bag = {
       id: newBagId(),
@@ -107,7 +116,7 @@ export function BeanPicker({ current, onPick, onClose }) {
       savedAt: ymd(new Date()),
       uses: 0,
     };
-    await use(bag, [bag, ...(beans || [])]); // saves the list (with this bag's first use) and puts it in the notes
+    await use(bag, [bag, ...beans]); // saves the list (with this bag's first use) and puts it in the notes
   };
 
   const set = patch => setForm(f => ({ ...f, ...patch }));
@@ -141,7 +150,21 @@ export function BeanPicker({ current, onPick, onClose }) {
           Bean
         </div>
 
-        {beans === null ? (
+        {beans === null && loadFailed ? (
+          <div className='grid justify-items-center gap-3 py-6 text-center text-sm'>
+            <span>Your saved bags couldn't be loaded (the machine didn't answer).</span>
+            <button
+              type='button'
+              className='btn btn-sm'
+              onClick={() => {
+                setLoadFailed(false);
+                setLoadTry(n => n + 1);
+              }}
+            >
+              Try again
+            </button>
+          </div>
+        ) : beans === null ? (
           <div className='text-base-content/60 py-6 text-center text-sm'>Loading your beans…</div>
         ) : !adding ? (
           <div className='grid gap-3'>

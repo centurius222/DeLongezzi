@@ -94,13 +94,18 @@ export function StickyFormFooter({
             Not saved: the theme you're making needs a name
           </div>
         )}
+        {status === 'themeFailed' && (
+          <div className='text-error text-sm font-semibold'>
+            Not saved: the custom theme couldn't be saved (its editor says why)
+          </div>
+        )}
         {status === 'restarting' && (
           <div className='text-success text-sm font-semibold'>Saved. The machine is restarting</div>
         )}
         {status === 'saved' && !dirty && (
           <div className='text-success text-sm font-semibold'>Saved</div>
         )}
-        {dirty && status !== 'failed' && status !== 'unnamed' && (
+        {dirty && status !== 'failed' && status !== 'unnamed' && status !== 'themeFailed' && (
           <div className='text-warning text-sm font-semibold'>
             Unsaved changes: press Save Settings
           </div>

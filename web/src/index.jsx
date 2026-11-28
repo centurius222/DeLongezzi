@@ -17,13 +17,17 @@ import { CustomThemeStyles, Decor, HolidayClock, HolidayStyles } from './compone
 import { FullscreenButton } from './components/FullscreenButton.jsx';
 import { ThemePicker } from './components/ThemePicker.jsx';
 import { PREVIEW } from './utils/themePreview.js';
-import { guardTheme, setHolidayMode, setKeepTheme, setThemeLink } from './utils/holidays.js';
-import { setNoteLink } from './utils/pageLog.js';
+import { panelTheme } from './utils/panelTheme.js';
+import { guardTheme, setHolidayMode, setKeepTheme, setPickDay, setPlainPage, setRandomTheme, setThemeLink } from './utils/holidays.js';
+import { dbg, noteRoute, noteRouteShown, noteRouteStart, setNoteLink } from './utils/pageLog.js';
 import { Spinner } from './components/Spinner.jsx';
 import { Splash } from './components/Splash.jsx';
-import { isSplashEnabled } from './utils/splashManager.js';
+import { splashWanted } from './utils/splashManager.js';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { faBars } from '@fortawesome/free-solid-svg-icons/faBars';
+
+// the startup file has arrived and runs (the debug log, with Debug on: the page's own milestones)
+dbg(`app script running at ${Math.round(performance.now())} ms`);
 
 // Each page lazy-loads as its own Vite chunk so the initial bundle stays small.
 // Chart.js, FontAwesome icon sets, and the analyzer/statistics views are too
@@ -71,6 +75,9 @@ apiService.on('evt:changed', msg => {
     guardTheme();
     if (typeof msg.holidayMode === 'string') setHolidayMode(msg.holidayMode);
     if (typeof msg.keepTheme === 'boolean') setKeepTheme(msg.keepTheme);
+    if (typeof msg.randomTheme === 'boolean') setRandomTheme(msg.randomTheme);
+    if (typeof msg.plainPage === 'boolean') setPlainPage(msg.plainPage); // Old style dashboard
+    if (typeof msg.pickDay === 'number') setPickDay(msg.pickDay); // a hand pick's day (Random ON: it wins today)
     invalidateSettingsCache();
   }
   if (what.includes('settings')) invalidateSettingsCache();
@@ -117,7 +124,8 @@ export function App() {
   const [navCollapsed, setNavCollapsed] = useState(
     () => !PREVIEW && readInitialDesktopNavCollapsed(),
   );
-  const [showSplash, setShowSplash] = useState(() => !PREVIEW && isSplashEnabled());
+  const [splashDone, setSplashDone] = useState(false);
+  const showSplash = !PREVIEW && !splashDone && splashWanted.value === true;
 
   useEffect(() => {
     const storage = globalThis.window?.localStorage;
@@ -136,16 +144,21 @@ export function App() {
     return () => window.removeEventListener('open-mobile-nav', handleOpenNav);
   }, []);
 
+  // Template V2: the menu is always open. It has no Collapse button there (Back to Front is its way
+  // back), so a menu collapsed earlier (remembered from V1) could never open again; V1's own choice
+  // stays as it was.
+  const panelOn = !!panelTheme.value;
+
   return (
     <LocationProvider>
       <ApiServiceContext.Provider value={apiService}>
-        {showSplash && <Splash onDismiss={() => setShowSplash(false)} />}
+        {showSplash && <Splash onDismiss={() => setSplashDone(true)} />}
         <HolidayStyles />
         <CustomThemeStyles />
         <div data-slot='page' className='bg-base-300 flex h-screen overflow-hidden'>
           <Navigation
-            collapsed={navCollapsed}
-            onToggleCollapsed={() => setNavCollapsed(collapsed => !collapsed)}
+            collapsed={navCollapsed && !panelOn}
+            onToggleCollapsed={() => !panelOn && setNavCollapsed(collapsed => !collapsed)}
           />
           {/* The menu-edge stripe waits for the splash to close; over the splash it
               would be a stray line across the picture. */}
@@ -156,7 +169,7 @@ export function App() {
               <div className='grid min-h-0 flex-1 grid-cols-1'>
                 <div className='min-h-0'>
                   <ErrorBoundary>
-                    <Router>
+                    <Router onLoadStart={noteRouteStart} onLoadEnd={noteRouteShown} onRouteChange={noteRoute}>
                       <Route path='/' component={Home} />
                       <Route path='/dashboard-settings' component={DashboardSettings} />
                       <Route path='/profiles' component={ProfileList} />

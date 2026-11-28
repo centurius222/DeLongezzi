@@ -138,13 +138,15 @@ export function MachineTab({ formData, onChange, setField }) {
             htmlFor='targetSteamTemp'
             unit='°C'
             unitAriaLabel='celsius'
+            helpText='Recommended: 120–130 °C (140 at most)'
             noMargin
           >
             <input
               id='targetSteamTemp'
               name='targetSteamTemp'
               type='number'
-              placeholder='135'
+              placeholder='130'
+              max='140'
               value={formData.targetSteamTemp}
               onChange={onChange('targetSteamTemp')}
             />
@@ -154,6 +156,7 @@ export function MachineTab({ formData, onChange, setField }) {
             htmlFor='targetWaterTemp'
             unit='°C'
             unitAriaLabel='celsius'
+            helpText='100 at most'
             noMargin
           >
             <input
@@ -161,8 +164,28 @@ export function MachineTab({ formData, onChange, setField }) {
               name='targetWaterTemp'
               type='number'
               placeholder='80'
+              max='100'
               value={formData.targetWaterTemp}
               onChange={onChange('targetWaterTemp')}
+            />
+          </InputGroupField>
+          <InputGroupField
+            label='Safety Feature: Shutdown Temperature'
+            htmlFor='shutdownTemp'
+            unit='°C'
+            unitAriaLabel='celsius'
+            helpText='Heater and pump turn off above this until a restart (150–170 °C)'
+            noMargin
+          >
+            <input
+              id='shutdownTemp'
+              name='shutdownTemp'
+              type='number'
+              placeholder='160'
+              min='150'
+              max='170'
+              value={formData.shutdownTemp}
+              onChange={onChange('shutdownTemp')}
             />
           </InputGroupField>
         </div>
@@ -294,10 +317,10 @@ export function MachineTab({ formData, onChange, setField }) {
               onChange={e => setSteamPumpDraft(e.target.value)}
               onBlur={e => {
                 setSteamPumpDraft(null);
-                setField(
-                  'steamPumpPercentage',
-                  (parseFloat(e.target.value) * (pressureAvailable.value ? 10 : 1)).toFixed(0),
-                );
+                // an emptied field keeps the value it had (REVIEW_980.md R5-19: it stored "NaN")
+                const v = parseFloat(e.target.value);
+                if (Number.isNaN(v)) return;
+                setField('steamPumpPercentage', (v * (pressureAvailable.value ? 10 : 1)).toFixed(0));
               }}
             />
           </InputGroupField>

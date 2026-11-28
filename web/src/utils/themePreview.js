@@ -35,10 +35,21 @@ export const SAMPLE_STATUS = {
 };
 
 if (PREVIEW) {
+  // Only the newest theme is shown, once per screen refresh: dragging a colour picker sends one
+  // every few ms, and drawing each in turn (the whole panel, ~135 ms on a tablet) fell further and
+  // further behind (PLAN_978.md #158, the owner: "it starts choking more and more as i drag").
+  let next = null;
   addEventListener('message', e => {
     if (e.origin !== location.origin || e.data?.type !== 'gm-theme-preview') return;
-    customThemes.value = [{ ...e.data.theme, id: PREVIEW_ID }];
-    holidayModeSignal.value = PREVIEW_ID; // not setHolidayMode: that is remembered in this browser
+    const waiting = next !== null;
+    next = e.data.theme;
+    if (waiting) return; // the one already asked for will show this newer theme
+    requestAnimationFrame(() => {
+      const theme = next;
+      next = null;
+      customThemes.value = [{ ...theme, id: PREVIEW_ID }];
+      holidayModeSignal.value = PREVIEW_ID; // not setHolidayMode: that is remembered in this browser
+    });
   });
   // the editor waits for this before sending the theme
   addEventListener('load', () =>

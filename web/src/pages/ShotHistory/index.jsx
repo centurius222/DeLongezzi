@@ -107,7 +107,11 @@ export function ShotHistory() {
   const onDelete = useCallback(
     async id => {
       setLoading(true);
-      await apiService.request({ tp: 'req:history:delete', id });
+      try {
+        await apiService.request({ tp: 'req:history:delete', id });
+      } catch (e) {
+        console.error('Delete failed', e); // the index read below shows what is there (R5-13)
+      }
       // Reload the index after deletion
       await loadHistory();
     },
@@ -189,6 +193,10 @@ export function ShotHistory() {
 
     return { paginatedHistory, totalPages, totalFilteredItems };
   }, [history, searchTerm, filterBy, sortBy, sortOrder, currentPage]);
+  // a delete that empties the last page goes back a page (REVIEW_980.md R5-22)
+  useEffect(() => {
+    if (totalPages > 0 && currentPage > totalPages) setCurrentPage(totalPages);
+  }, [totalPages, currentPage]);
 
   if (loading) {
     return (

@@ -23,7 +23,7 @@ void Max31865Thermocouple::setup() {
 }
 
 void Max31865Thermocouple::loop() {
-    if (errorCount >= MAX31865_MAX_ERRORS || temperature > MAX_SAFE_TEMP) {
+    if (errorCount >= MAX31865_MAX_ERRORS || temperature > maxSafeTemp) { // #228: the Settings value, 150-170
         ESP_LOGE(LOG_TAG, "RTD failure! Error Count: %d, Temperature: %.2f\n", errorCount, temperature);
         error_callback();
         return;

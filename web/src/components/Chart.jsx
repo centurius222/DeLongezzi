@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { Chart } from 'chart.js';
+import './chartSetup.js'; // the parts and date adapter every chart here needs (they were set up by Home)
 import annotationPlugin from 'chartjs-plugin-annotation';
 
 Chart.register(annotationPlugin);
@@ -139,9 +140,11 @@ export function ChartComponent({ data, className, chartClassName, style }) {
     window.addEventListener('resize', handleResize);
 
     // iOS PWA specific: orientationchange event
+    let orientationTimer = null;
     const handleOrientationChange = () => {
       // Use a small delay to ensure the orientation change is complete
-      setTimeout(handleResize, 100);
+      clearTimeout(orientationTimer);
+      orientationTimer = setTimeout(handleResize, 100);
     };
     window.addEventListener('orientationchange', handleOrientationChange);
 
@@ -155,6 +158,7 @@ export function ChartComponent({ data, className, chartClassName, style }) {
 
     // Cleanup
     return () => {
+      clearTimeout(orientationTimer); // not after the chart is gone (REVIEW_980.md R6-9)
       window.removeEventListener('resize', handleResize);
       window.removeEventListener('orientationchange', handleOrientationChange);
       if (window.visualViewport) {

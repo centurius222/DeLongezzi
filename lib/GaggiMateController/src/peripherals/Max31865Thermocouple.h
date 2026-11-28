@@ -31,6 +31,12 @@ class Max31865Thermocouple : public TemperatureSensor {
     uint16_t getLastRtd() const { return lastRtd; }
     uint8_t getLastFault() const { return lastFault; }
     int getErrorCount() const { return errorCount; }
+    // Emergency shutdown temperature (#228), kept within SHUTDOWN_TEMP_MIN_C..MAX_SAFE_TEMP
+    void setMaxSafeTemp(float c) {
+        maxSafeTemp = c < SHUTDOWN_TEMP_MIN_C                  ? SHUTDOWN_TEMP_MIN_C
+                      : c > static_cast<float>(MAX_SAFE_TEMP) ? static_cast<float>(MAX_SAFE_TEMP)
+                                                               : c;
+    }
 
     void setup();
     void loop();
@@ -40,6 +46,7 @@ class Max31865Thermocouple : public TemperatureSensor {
     xTaskHandle taskHandle;
 
     int errorCount = 0;
+    volatile float maxSafeTemp = SHUTDOWN_TEMP_DEFAULT_C; // #228
     std::array<int, MAX31865_ERROR_WINDOW> resultBuffer{};
     size_t resultCount = 0;
     size_t bufferIndex = 0;

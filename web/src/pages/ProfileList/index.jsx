@@ -45,6 +45,9 @@ import { faScaleBalanced } from '@fortawesome/free-solid-svg-icons/faScaleBalanc
 import { faSearch } from '@fortawesome/free-solid-svg-icons/faSearch';
 import { faAnglesDown, faAnglesUp, faGripVertical } from '@fortawesome/free-solid-svg-icons';
 import { buildStatisticsProfileHref } from '../Statistics/utils/statisticsRoute.js';
+import { countsWeight, drawnProfile, shown, weightOf } from '../../utils/stopBy.js';
+import { parseBinaryIndex } from '../ShotHistory/parseBinaryIndex.js';
+import { fetchWhenNotBusy } from '../../utils/busyFetch.js';
 
 Chart.register(
   LineController,
@@ -65,6 +68,7 @@ const PhaseLabels = {
 const connected = computed(() => machine.value.connected);
 
 function ProfileCard({
+  lastShotS = null,
   data,
   onDelete,
   onSelect,
@@ -127,8 +131,9 @@ function ProfileCard({
   const phases = Array.isArray(data?.phases) ? data.phases : [];
 
   // Sum total duration from phases (in seconds)
-  const totalDurationSeconds = phases.reduce(
-    (sum, p) => sum + (Number.isFinite(p?.duration) ? p.duration : 0),
+  // #223: a Weight phase counts as long as the last shot took (its time is only the safety limit)
+  const totalDurationSeconds = drawnProfile({ ...data, phases }, lastShotS).phases.reduce(
+    (sum, p) => sum + (Number.isFinite(Number(p?.duration)) ? Number(p.duration) : 0),
     0,
   );
 
@@ -459,17 +464,17 @@ function ProfileCard({
                 <div className='flex flex-row gap-2'>
                   <span className='text-base-content/60 badge badge-xs md:badge-sm badge-outline'>
                     <FontAwesomeIcon icon={faTemperatureFull} />
-                    {data.temperature}°C
+                    {shown(data.temperature)}°C
                   </span>
                   <span className='text-base-content/60 badge badge-xs md:badge-sm badge-outline'>
                     <FontAwesomeIcon icon={faClock} />
-                    {totalDurationSeconds}s
+                    {shown(totalDurationSeconds)}s
                   </span>
                   {phases.length > 0 &&
-                    phases[phases.length - 1]?.targets?.some(t => t.type === 'volumetric') && (
+                    countsWeight(phases[phases.length - 1], data.type) && (
                       <span className='text-base-content/60 badge badge-xs md:badge-sm badge-outline'>
                         <FontAwesomeIcon icon={faScaleBalanced} />
-                        {`${phases[phases.length - 1].targets.find(t => t.type === 'volumetric').value}g`}
+                        {`${shown(weightOf(phases[phases.length - 1]))}g`}
                       </span>
                     )}
                   {phases.length > 0 && (
@@ -520,7 +525,7 @@ function ProfileCard({
               </div>
               <div className='flex-grow overflow-x-auto'>
                 {data.type === 'pro' ? (
-                  <ExtendedProfileChart data={{ ...data, phases }} className='max-h-36' />
+                  <ExtendedProfileChart data={{ ...data, phases }} weightPhaseSeconds={lastShotS} className='max-h-36' />
                 ) : (
                   <SimpleContent phases={phases} />
                 )}
@@ -585,9 +590,32 @@ export function ProfileList() {
   const apiService = useContext(ApiServiceContext);
   const [profiles, setProfiles] = useState([]);
   const [loading, setLoading] = useState(true);
+  // the list didn't come (REVIEW_980.md R7-7: an empty page looked like every profile was gone)
+  const [loadFailed, setLoadFailed] = useState(false);
+  // what the machine answered to an action that didn't work (R7-8: the tap just seemed to do nothing)
+  const [notice, setNotice] = useState('');
   const [searchTerm, setSearchTerm] = useState('');
   const [activeTab, setActiveTab] = useState('extraction');
   const [isDragging, setIsDragging] = useState(false);
+  // #223: each profile's last shot length, for Weight phases in the charts and the totals
+  const [lastShots, setLastShots] = useState({});
+  useEffect(() => {
+    let alive = true;
+    fetchWhenNotBusy('/api/history/index.bin', { tries: 5, delay: 600 })
+      .then(r => (r.ok ? r.arrayBuffer() : null))
+      .then(buf => {
+        if (!alive || !buf) return;
+        const newest = {};
+        for (const e of parseBinaryIndex(buf).entries)
+          if (!e.deleted && e.profileId && (!newest[e.profileId] || e.id > newest[e.profileId].id))
+            newest[e.profileId] = e;
+        setLastShots(Object.fromEntries(Object.entries(newest).map(([k, e]) => [k, e.duration / 1000])));
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
   const containerRef = useRef(null);
   const favoriteCount = profiles.map(p => (p.favorite ? 1 : 0)).reduce((a, b) => a + b, 0);
   const unfavoriteDisabled = favoriteCount <= 1;
@@ -600,10 +628,36 @@ export function ProfileList() {
     }
   }, [hasUtilityProfiles]);
 
+  // A list that doesn't come (connection drop, 30 s timeout) leaves what was shown, never the
+  // spinner (REVIEW_980.md R5-13).
   const loadProfiles = async () => {
-    const response = await apiService.request({ tp: 'req:profiles:list' });
-    setProfiles(response.profiles);
-    setLoading(false);
+    try {
+      const response = await apiService.request({ tp: 'req:profiles:list' });
+      const ok = Array.isArray(response?.profiles);
+      if (ok) setProfiles(response.profiles);
+      setLoadFailed(!ok);
+    } catch (e) {
+      console.error('Profiles list failed', e);
+      setLoadFailed(true);
+    } finally {
+      setLoading(false);
+    }
+  };
+  // One profile action, then the list read again: a request that failed left the page on its
+  // spinner until a reload (R5-13); now the list shows what the machine has.
+  const runAction = async msg => {
+    setLoading(true);
+    setNotice('');
+    let error = '';
+    try {
+      const res = await apiService.request(msg);
+      if (res?.error) error = res.error;
+    } catch (e) {
+      console.error(`${msg.tp} failed`, e);
+      error = 'no answer from the machine, try again';
+    }
+    await loadProfiles();
+    if (error) setNotice(`Not done: ${error}`);
   };
 
   // Placeholder for future persistence of order (intentionally empty)
@@ -817,41 +871,25 @@ export function ProfileList() {
 
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const onDelete = useCallback(
-    async id => {
-      setLoading(true);
-      await apiService.request({ tp: 'req:profiles:delete', id });
-      await loadProfiles();
-    },
+    async id => runAction({ tp: 'req:profiles:delete', id }),
     [apiService, setLoading],
   );
 
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const onSelect = useCallback(
-    async id => {
-      setLoading(true);
-      await apiService.request({ tp: 'req:profiles:select', id });
-      await loadProfiles();
-    },
+    async id => runAction({ tp: 'req:profiles:select', id }),
     [apiService, setLoading],
   );
 
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const onFavorite = useCallback(
-    async id => {
-      setLoading(true);
-      await apiService.request({ tp: 'req:profiles:favorite', id });
-      await loadProfiles();
-    },
+    async id => runAction({ tp: 'req:profiles:favorite', id }),
     [apiService, setLoading],
   );
 
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const onUnfavorite = useCallback(
-    async id => {
-      setLoading(true);
-      await apiService.request({ tp: 'req:profiles:unfavorite', id });
-      await loadProfiles();
-    },
+    async id => runAction({ tp: 'req:profiles:unfavorite', id }),
     [apiService, setLoading],
   );
 
@@ -866,7 +904,14 @@ export function ProfileList() {
         delete copy.selected;
         delete copy.favorite;
         copy.label = `${original.label} Copy`;
-        await apiService.request({ tp: 'req:profiles:save', profile: copy });
+        setNotice('');
+        try {
+          const res = await apiService.request({ tp: 'req:profiles:save', profile: copy });
+          if (res?.error) setNotice(`Not copied: ${res.error}`); // (R7-8)
+        } catch (e) {
+          console.error('Duplicate failed', e); // the list read below shows what is there (R5-13)
+          setNotice('Not copied: no answer from the machine, try again');
+        }
       }
       await loadProfiles();
     },
@@ -898,6 +943,9 @@ export function ProfileList() {
           const failed = [];
           try {
             const profiles = parseProfile(result);
+            // a file that isn't a profile used to give no message at all
+            if (!profiles.length)
+              failed.push(`${file.name}: not a profile this page can read (JSON or Decent .tcl)`);
             for (const p of profiles) {
               // Imported as a new profile: a file's own id used to overwrite the profile
               // with that id, and kept it off the favourites.
@@ -921,10 +969,15 @@ export function ProfileList() {
 
   const onClear = useCallback(async () => {
     setLoading(true);
-    for (const p of profiles) {
-      if (!p.selected) {
-        await apiService.request({ tp: 'req:profiles:delete', id: p.id });
+    try {
+      for (const p of profiles) {
+        if (!p.selected) {
+          await apiService.request({ tp: 'req:profiles:delete', id: p.id });
+        }
       }
+    } catch (e) {
+      console.error('Delete all failed', e); // the list read below shows what is left (R5-13)
+      setNotice('Not all deleted: no answer from the machine (the list shows what is left)'); // (R7-8)
     }
     await loadProfiles();
   }, [profiles, apiService]);
@@ -944,9 +997,49 @@ export function ProfileList() {
 
   return (
     <>
-      <div className='mb-4 flex flex-row items-center gap-2'>
-        <h1 className='flex-grow text-2xl font-bold sm:text-3xl'>Profiles</h1>
+      <div className='mb-4'>
+        <h1 className='text-2xl font-bold sm:text-3xl'>Profiles</h1>
+        {/* the owner, 2026-11-26: the site installs a profile straight onto the machine (it asks for its address) */}
+        <p className='text-base-content/70 mt-1 text-sm'>
+          Install more custom profiles:{' '}
+          <a
+            href='https://mybrewfolio.com'
+            target='_blank'
+            rel='noopener noreferrer'
+            className='link link-primary'
+          >
+            mybrewfolio.com
+          </a>
+        </p>
       </div>
+
+      {loadFailed && (
+        <div role='alert' className='alert alert-warning mb-4 flex flex-wrap items-center gap-3'>
+          <span>
+            {profiles.length
+              ? "The list couldn't be read again, so it may be out of date."
+              : "The profiles couldn't be loaded (the machine didn't answer)."}
+          </span>
+          <button
+            type='button'
+            className='btn btn-sm'
+            onClick={() => {
+              setLoading(true);
+              loadProfiles();
+            }}
+          >
+            Try again
+          </button>
+        </div>
+      )}
+      {notice && (
+        <div role='alert' className='alert alert-error mb-4 flex flex-wrap items-center gap-3'>
+          <span>{notice}</span>
+          <button type='button' className='btn btn-sm' onClick={() => setNotice('')}>
+            OK
+          </button>
+        </div>
+      )}
 
       <div className='mb-4 flex flex-col items-center gap-2 sm:flex-row'>
         {/* Controls Row */}
@@ -1036,6 +1129,7 @@ export function ProfileList() {
             <ProfileCard
               key={data.id}
               data={data}
+              lastShotS={lastShots[data.id]}
               onDelete={onDelete}
               onSelect={onSelect}
               favoriteDisabled={favoriteDisabled}

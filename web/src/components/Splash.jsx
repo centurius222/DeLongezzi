@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
+import { dbg } from '../utils/pageLog.js';
 
 // No picture after this long (a phone on slow Wi-Fi, or none on the machine): the splash closes
 // itself rather than stay a plain coloured screen that needs a tap.
@@ -17,11 +18,13 @@ export function Splash({ onDismiss }) {
   const loadedRef = useRef(false);
 
   const dismiss = () => {
+    dbg(`splash closed at ${Math.round(performance.now())} ms`);
     setLeaving(true);
     setTimeout(onDismiss, 300); // let the fade-out finish before unmounting
   };
 
   useEffect(() => {
+    dbg(`splash shown at ${Math.round(performance.now())} ms (its picture not yet)`);
     const t = setTimeout(() => loadedRef.current || dismiss(), PICTURE_WAIT_MS);
     return () => clearTimeout(t);
   }, []);
@@ -38,6 +41,7 @@ export function Splash({ onDismiss }) {
       <img
         src={src}
         onLoad={() => {
+          dbg(`splash picture shown at ${Math.round(performance.now())} ms (${src})`);
           loadedRef.current = true;
           setLoaded(true);
         }}

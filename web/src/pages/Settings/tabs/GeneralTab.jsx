@@ -3,7 +3,7 @@ import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { faEye } from '@fortawesome/free-solid-svg-icons/faEye';
 import { faEyeSlash } from '@fortawesome/free-solid-svg-icons/faEyeSlash';
 import { timezones } from '../../../config/zones.js';
-import { isSplashEnabled, setSplashEnabled } from '../../../utils/splashManager.js';
+import { rememberSplash } from '../../../utils/splashManager.js';
 import { resetBrewArt } from '../../../utils/brewArt.js';
 import { BrewVideoLibrary } from '../../../components/BrewVideoLibrary.jsx';
 import { BrewButtonPreview } from '../../Home/cards/ManualCard.jsx';
@@ -18,13 +18,21 @@ import {
   activeHoliday,
   holidayModeSignal,
   keepThemeSignal,
+  notePickDay,
+  pickDaySignal,
+  plainPageSignal,
+  randomFor,
+  randomThemeSignal,
+  saveRandomTheme,
   holidayToday,
   holidayUntilText,
   saveKeepTheme,
+  savePlainPage,
   setHolidayMode,
+  setPlainPage,
   themePickLocked,
 } from '../../../utils/holidays.js';
-import { customStorage, customThemes } from '../../../utils/customThemes.js';
+import { customStorage, customThemes, isPanelTheme } from '../../../utils/customThemes.js';
 import { CustomThemesSection } from './CustomThemes.jsx';
 import Section from '../../../components/Card.jsx';
 import {
@@ -95,7 +103,7 @@ function SetupPortalButton() {
               !confirm(
                 back
                   ? 'Switch back to your normal Wi-Fi network and reboot? This portal will disconnect.'
-                  : 'Switch into the GaggiMate setup portal and reboot? It stays in portal mode until you switch back, and this page will disconnect.',
+                  : 'Switch into the DeLongezzi setup portal and reboot? It stays in portal mode until you switch back, and this page will disconnect.',
               )
             )
               return;
@@ -304,7 +312,7 @@ function ImagePicker({
       form.append('file', blob, 'picture');
       setProgress(0);
       let r = await postWithProgress(endpoint, form, setProgress);
-      const uploadError = r.ok ? null : r.body?.error || 'unknown reason';
+      let uploadError = r.ok ? null : r.body?.error || 'unknown reason';
       if (r.ok && stillEndpoint) {
         // drawImage of an animated picture draws its first frame (HTML spec).
         const still = new FormData();
@@ -314,6 +322,8 @@ function ImagePicker({
           'still',
         );
         r = await fetch(stillEndpoint, { method: 'POST', body: still });
+        // the still's own failure named (REVIEW_980.md R5-26: "Upload failed: null.")
+        if (!r.ok) uploadError = `the still picture (${r.status})`;
       }
       if (r.ok) {
         onChanged?.();
@@ -433,47 +443,12 @@ export function GeneralTab({
   formData,
   onChange,
   setField,
+  onFieldStored,
   profiles,
   currentTheme,
   setCurrentTheme,
   handleThemeChange,
 }) {
-  const [splashOn, setSplashOn] = useState(isSplashEnabled);
-  // Custom theme: show color changes right away; Save keeps them on the machine.
-  useEffect(() => {
-    if (currentTheme !== 'custom') return;
-    previewCustomColors({
-      bg: formData.themeBg,
-      accent: formData.themeAccent,
-      text: formData.themeText,
-    });
-  }, [currentTheme, formData.themeBg, formData.themeAccent, formData.themeText]);
-  // Another tab or device changed the theme: this page's menus follow (not right after a change
-  // made here, which the machine is still echoing), so Save Settings can't put an old one back.
-  const machineColorTheme = colorThemeSignal.value;
-  const machinePicture = holidayModeSignal.value;
-  const machineColors = themeColorsSignal.value;
-  // only changes after this page opened: the first values may be this browser's old copy
-  const followed = useRef(null);
-  useEffect(() => {
-    const first = followed.current === null;
-    followed.current = true;
-    if (first || Date.now() - lastThemeEdit < 2000) return;
-    if (machineColorTheme && machineColorTheme !== currentTheme) {
-      setCurrentTheme(machineColorTheme);
-      setField('webTheme', machineColorTheme);
-    }
-    const shownPicture =
-      formData.holidayMode && formData.holidayMode !== 'off' ? formData.holidayMode : 'auto';
-    if (machinePicture && machinePicture !== shownPicture) setField('holidayMode', machinePicture);
-    if (machineColors) {
-      if (machineColors.bg !== formData.themeBg) setField('themeBg', machineColors.bg);
-      if (machineColors.accent !== formData.themeAccent)
-        setField('themeAccent', machineColors.accent);
-      if (machineColors.text !== formData.themeText) setField('themeText', machineColors.text);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [machineColorTheme, machinePicture, machineColors]);
   return (
     <div className='space-y-4 sm:space-y-6'>
       {/* User Preferences */}
@@ -784,47 +759,96 @@ export function GeneralTab({
           </div>
         </Section>
       )}
+    </div>
+  );
+}
 
-      {/* Splash & Logo: the machine's own pictures, in their own card (user 2026-10-08) */}
-      <Section title='Splash & Logo'>
-        {/* Splash screen (per-browser preference, not a device setting) */}
-        <div className='mt-3'>
-          <ToggleField
-            label='Show Splash Screen'
-            htmlFor='splashEnabled'
-            checked={splashOn}
-            onChange={() => {
-              const next = !splashOn;
-              setSplashOn(next);
-              setSplashEnabled(next);
-            }}
+// Settings > Themes (the owner, 2026-11-26: General "has everything inside"): everything about the
+// looks, moved out of General as it was: the Old style dashboard switch, the colour or picture theme,
+// custom themes, brew button pictures and numbers, the chart timer, and Splash & Logo.
+export function ThemesTab({
+  formData,
+  onChange,
+  setField,
+  onFieldStored,
+  currentTheme,
+  setCurrentTheme,
+  handleThemeChange,
+}) {
+  // "Old style dashboard" (the owner, 2026-11-26): ON = no picture theme shows, the classic page in a
+  // colour theme (Color theme shows here); OFF = the picture themes (Manual mode theme shows). The
+  // switch follows what shows, so a machine on None shows it ON.
+  const oldStyleOn = !activeHoliday.value;
+  const setOldStyle = on => {
+    savePlainPage(on);
+    // OFF: the last picture theme comes back by itself. With none picked yet (a machine on None) the
+    // first one in the Manual mode theme menu is picked here, and the page stays (the owner,
+    // 2026-11-26: "when we switch to themes it just picks first theme and just stay on same spot");
+    // the menu, right below, changes it. (It opened the theme picker and went to the front before.)
+    if (on || activeHoliday.value) return;
+    const first = customThemes.value.find(t => t.permanent) || customThemes.value[0];
+    if (!first) return;
+    setField('holidayMode', first.id);
+    setHolidayMode(first.id);
+    saveThemeSoon({ holidayMode: first.id, pickDay: notePickDay() }, 0);
+  };
+  // Custom theme: show color changes right away; Save keeps them on the machine.
+  useEffect(() => {
+    if (currentTheme !== 'custom') return;
+    previewCustomColors({
+      bg: formData.themeBg,
+      accent: formData.themeAccent,
+      text: formData.themeText,
+    });
+  }, [currentTheme, formData.themeBg, formData.themeAccent, formData.themeText]);
+  // Another tab or device changed the theme: this page's menus follow (not right after a change
+  // made here, which the machine is still echoing), so Save Settings can't put an old one back.
+  const machineColorTheme = colorThemeSignal.value;
+  const machinePicture = holidayModeSignal.value;
+  const machineColors = themeColorsSignal.value;
+  // only changes after this page opened: the first values may be this browser's old copy
+  const followed = useRef(null);
+  useEffect(() => {
+    const first = followed.current === null;
+    followed.current = true;
+    if (first || Date.now() - lastThemeEdit < 2000) return;
+    if (machineColorTheme && machineColorTheme !== currentTheme) {
+      setCurrentTheme(machineColorTheme);
+      setField('webTheme', machineColorTheme);
+    }
+    const shownPicture =
+      formData.holidayMode && formData.holidayMode !== 'off' ? formData.holidayMode : 'auto';
+    if (machinePicture && machinePicture !== shownPicture) setField('holidayMode', machinePicture);
+    if (machineColors) {
+      if (machineColors.bg !== formData.themeBg) setField('themeBg', machineColors.bg);
+      if (machineColors.accent !== formData.themeAccent)
+        setField('themeAccent', machineColors.accent);
+      if (machineColors.text !== formData.themeText) setField('themeText', machineColors.text);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [machineColorTheme, machinePicture, machineColors]);
+  return (
+    <div className='space-y-4 sm:space-y-6'>
+      {/* Themes (was Web Settings in General) */}
+      <Section title='Themes'>
+        {/* the switch first: it decides which of the two below shows (oldStyleOn) */}
+        <label className='flex cursor-pointer items-center gap-2 text-sm font-semibold'>
+          Old style dashboard
+          <span className={oldStyleOn ? 'opacity-40' : ''}>OFF</span>
+          <input
+            type='checkbox'
+            role='switch'
+            className='toggle toggle-primary'
+            checked={oldStyleOn}
+            onChange={e => setOldStyle(e.currentTarget.checked)}
           />
-          <ImagePicker
-            endpoint='/api/splash'
-            resetEndpoint='/api/splash-reset'
-            maxSide={1024}
-            chooseLabel='Choose image…'
-            preview='/api/splash'
-            previewFallback='/splash.webp'
-          />
+          <span className={oldStyleOn ? '' : 'opacity-40'}>ON</span>
+        </label>
+        <div className='text-base-content/60 mt-1 text-xs'>
+          ON: the classic GaggiMate page in a colour theme. OFF: your picture themes.
         </div>
-        <div className='border-base-content/10 mt-5 border-t pt-4'>
-          <div className='font-medium'>Sidebar Logo</div>
-          <ImagePicker
-            endpoint='/api/logo'
-            resetEndpoint='/api/logo-reset'
-            maxSide={600}
-            chooseLabel='Choose logo…'
-            onChanged={() => window.dispatchEvent(new Event('gm:logo-changed'))}
-            preview='/api/logo'
-            previewFallback='/logo.webp'
-          />
-        </div>
-      </Section>
-
-      {/* Web Settings */}
-      <Section title='Web Settings'>
-        <div className='grid grid-cols-1 gap-4 md:grid-cols-2'>
+        {oldStyleOn && (
+        <div className='mt-4 grid grid-cols-1 gap-4 md:grid-cols-2'>
           <SettingsFormField label='Color theme' htmlFor='webui-theme' noMargin>
             <select
               id='webui-theme'
@@ -835,6 +859,19 @@ export function GeneralTab({
               onChange={e => {
                 // read before anything below switches the picture theme off
                 const pictureThemeOn = !!activeHoliday.value;
+                // a colour theme picked by accident turned the picture theme off with no word
+                // (the owner, 2026-11-17; PLAN_979.md #168): ask first, and say how to get back
+                if (pictureThemeOn) {
+                  const id = activeHoliday.value;
+                  const name = customThemes.value.find(t => t.id === id)?.name || 'your picture theme';
+                  const sure = confirm(
+                    `This turns off your picture theme (${name}) and shows the old style dashboard. To use picture themes again, turn Old style dashboard OFF. Continue?`,
+                  );
+                  if (!sure) {
+                    e.currentTarget.value = ''; // back to "Picture theme on"
+                    return;
+                  }
+                }
                 setCurrentTheme(e.target.value);
                 handleThemeChange(e);
                 setField('webTheme', e.target.value);
@@ -846,7 +883,7 @@ export function GeneralTab({
                 }
                 saveThemeSoon(
                   pictureThemeOn
-                    ? { webTheme: e.target.value, holidayMode: 'auto' }
+                    ? { webTheme: e.target.value, holidayMode: 'auto', pickDay: notePickDay() } // a hand pick (Random ON: wins today)
                     : { webTheme: e.target.value },
                   0,
                 );
@@ -910,20 +947,21 @@ export function GeneralTab({
           </SettingsFormField>
           {/* Dashboard Layout moved to Settings > Dashboard (user 2026-10-08) */}
         </div>
-        {/* faint lines between the groups, so they don't run together (user 2026-10-07) */}
-        <hr className='border-base-content/10 my-6' />
-        <div className='grid grid-cols-1 gap-4 md:grid-cols-2'>
+        )}
+        {!oldStyleOn && (
+        <div className='mt-4 grid grid-cols-1 gap-4 md:grid-cols-2'>
           {/* Shown right away; Save keeps it on the machine for every device. */}
           <SettingsFormField
             label={
               <>
-                Manual mode theme{' '}
+                {/* rainbow letters (the owner, 2026-11-17, #168): style.css .dlz-rainbow-text */}
+                <span className='dlz-rainbow-text'>Manual mode theme</span>{' '}
                 {/* a small red HOT tag, like the menu's NEW tags (user 2026-10-08) */}
                 <span className='text-error ml-1 align-super text-[10px] font-bold'>HOT</span>
               </>
             }
             htmlFor='holidayMode'
-            helpText="Shown in Manual mode: your everyday theme. On a theme's own dates (Valentine's Day, Donut Day, Pizza Friday every Friday) that theme shows for the day, then yours comes back."
+            helpText="Your everyday theme, shown in every mode. On a theme's own dates (Valentine's Day, Donut Day, Pizza Friday every Friday) that theme shows for the day, then yours comes back."
             noMargin
           >
             <select
@@ -941,21 +979,27 @@ export function GeneralTab({
                 setHolidayMode(e.currentTarget.value);
                 // kept on the machine at once, so other tabs and devices follow (user 2026-10-08);
                 // Save Settings still saves it with the rest
-                saveThemeSoon({ holidayMode: e.currentTarget.value }, 0);
+                // with its day: a hand pick wins over Random until midnight (the owner, 2026-11-26)
+                saveThemeSoon({ holidayMode: e.currentTarget.value, pickDay: notePickDay() }, 0);
               }}
             >
-              <option value='auto'>None (plain page)</option>
+              {/* no None here any more: the plain page is the Old style dashboard switch above */}
+              <option value='auto' disabled hidden>
+                Pick a theme
+              </option>
               {HOLIDAYS.map(h => (
                 <option key={h.id} value={h.id}>
                   {h.label}
                 </option>
               ))}
-              {/* permanent custom themes look like the built-in ones */}
+              {/* permanent custom themes look like the built-in ones; only a V1 theme (from an old
+                  backup) still says its layout: every new one is V2 (#161, #167) */}
               {customThemes.value
                 .filter(t => t.permanent)
                 .map(t => (
                   <option key={t.id} value={t.id}>
                     {t.name}
+                    {isPanelTheme(t) ? '' : ' (V1)'}
                   </option>
                 ))}
               {customThemes.value.some(t => !t.permanent) && (
@@ -965,24 +1009,54 @@ export function GeneralTab({
                     .map(t => (
                       <option key={t.id} value={t.id}>
                         {t.name}
+                        {isPanelTheme(t) ? '' : ' (V1)'}
                       </option>
                     ))}
                 </optgroup>
               )}
             </select>
-            {/* saved the moment it is ticked, like the brew video choice */}
-            <label className='mt-2 flex cursor-pointer items-center gap-2 text-sm font-semibold'>
-              Auto themes by date
-              <span className={keepThemeSignal.value ? '' : 'opacity-40'}>OFF</span>
-              <input
-                type='checkbox'
-                role='switch'
-                className='toggle toggle-primary'
-                checked={!keepThemeSignal.value}
-                onChange={e => saveKeepTheme(!e.currentTarget.checked)}
-              />
-              <span className={keepThemeSignal.value ? 'opacity-40' : ''}>ON</span>
-            </label>
+            {/* saved the moment it is ticked, like the brew video choice; Random daily on its right
+                (the owner, 2026-11-17, PLAN_979.md #170) */}
+            <div className='mt-2 flex flex-wrap items-center justify-between gap-x-4 gap-y-2'>
+              <label className='flex cursor-pointer items-center gap-2 text-sm font-semibold'>
+                Auto themes by date
+                <span className={keepThemeSignal.value ? '' : 'opacity-40'}>OFF</span>
+                <input
+                  type='checkbox'
+                  role='switch'
+                  className='toggle toggle-primary'
+                  checked={!keepThemeSignal.value}
+                  onChange={e => saveKeepTheme(!e.currentTarget.checked)}
+                />
+                <span className={keepThemeSignal.value ? 'opacity-40' : ''}>ON</span>
+              </label>
+              <label className='flex cursor-pointer items-center gap-2 text-sm font-semibold'>
+                Random
+                <span className={randomThemeSignal.value ? 'opacity-40' : ''}>OFF</span>
+                <input
+                  type='checkbox'
+                  role='switch'
+                  className='toggle toggle-primary'
+                  checked={randomThemeSignal.value}
+                  onChange={e => saveRandomTheme(e.currentTarget.checked)}
+                />
+                <span className={randomThemeSignal.value ? '' : 'opacity-40'}>ON</span>
+              </label>
+            </div>
+            {randomThemeSignal.value && (
+              <p className='text-base-content/70 mt-1 text-sm'>
+                {(() => {
+                  const d = new Date();
+                  const day = d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate();
+                  const id = randomFor(day, customThemes.value);
+                  const name = id && customThemes.value.find(t => t.id === id)?.name;
+                  // every theme is in Random now; a theme picked by hand today shows instead until
+                  // midnight (the owner, 2026-11-26)
+                  const text = name ? `Today's random theme: ${name} (from all ${customThemes.value.length} themes).` : '';
+                  return pickDaySignal.value === day ? `${text} Your pick shows instead until midnight.`.trim() : text;
+                })()}
+              </p>
+            )}
             {themePickLocked.value && (
               <p className='text-warning mt-1 text-sm font-semibold'>
                 {holidayToday.value.name} is on {holidayUntilText(holidayToday.value)}. Turn Auto
@@ -991,13 +1065,17 @@ export function GeneralTab({
             )}
           </SettingsFormField>
         </div>
+        )}
 
         <hr className='border-base-content/10 my-6' />
         <CustomThemesSection
           onPick={id => {
             setField('holidayMode', id);
             setHolidayMode(id);
-            saveThemeSoon({ holidayMode: id }, 0); // kept on the machine at once, like the picker
+            // a picture theme picked while the old style dashboard is on: that turns it off
+            const leave = plainPageSignal.value ? { plainPage: false } : {};
+            if (leave.plainPage === false) setPlainPage(false);
+            saveThemeSoon({ holidayMode: id, pickDay: notePickDay(), ...leave }, 0); // kept on the machine at once, like the picker
           }}
         />
 
@@ -1007,7 +1085,10 @@ export function GeneralTab({
           onPick={id => {
             setField('holidayMode', id);
             setHolidayMode(id);
-            saveThemeSoon({ holidayMode: id }, 0); // kept on the machine at once, like the picker
+            // a picture theme picked while the old style dashboard is on: that turns it off
+            const leave = plainPageSignal.value ? { plainPage: false } : {};
+            if (leave.plainPage === false) setPlainPage(false);
+            saveThemeSoon({ holidayMode: id, pickDay: notePickDay(), ...leave }, 0); // kept on the machine at once, like the picker
           }}
         />
 
@@ -1119,12 +1200,12 @@ export function GeneralTab({
             <input
               type='checkbox'
               className='toggle toggle-sm'
-              checked={!!Number(formData.chartTimer ?? 0)}
+              checked={!!Number(formData.chartTimer ?? 1)}
               onChange={e => setField('chartTimer', e.currentTarget.checked ? 1 : 0)}
             />
             Show the shot time big in the middle of the chart
           </label>
-          {!!Number(formData.chartTimer ?? 0) && (
+          {!!Number(formData.chartTimer ?? 1) && (
             <div className='mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2'>
               <label className='flex items-center gap-3'>
                 <span className='w-20'>Brightness</span>
@@ -1134,12 +1215,12 @@ export function GeneralTab({
                   min='5'
                   max='100'
                   step='5'
-                  value={formData.chartTimerOpacity ?? 35}
+                  value={formData.chartTimerOpacity ?? 20}
                   onInput={onChange('chartTimerOpacity')}
                   className='range range-sm flex-1'
                 />
                 <span className='w-12 text-right font-semibold tabular-nums'>
-                  {formData.chartTimerOpacity ?? 35}%
+                  {formData.chartTimerOpacity ?? 20}%
                 </span>
               </label>
               <label className='flex items-center gap-3'>
@@ -1150,12 +1231,12 @@ export function GeneralTab({
                   min='40'
                   max='200'
                   step='5'
-                  value={formData.chartTimerSize ?? 100}
+                  value={formData.chartTimerSize ?? 40}
                   onInput={onChange('chartTimerSize')}
                   className='range range-sm flex-1'
                 />
                 <span className='w-12 text-right font-semibold tabular-nums'>
-                  {formData.chartTimerSize ?? 100}%
+                  {formData.chartTimerSize ?? 40}%
                 </span>
               </label>
             </div>
@@ -1164,6 +1245,48 @@ export function GeneralTab({
             Tip: set the brew button&apos;s number opacity to 0% to see its video fully, and read
             the time on the chart.
           </div>
+        </div>
+      </Section>
+
+      {/* Splash & Logo: the machine's own pictures, in their own card (user 2026-10-08) */}
+      <Section title='Splash & Logo'>
+        {/* Splash screen: the machine's switch, saved the moment it's flipped (2026-11-24) */}
+        <div className='mt-3'>
+          <ToggleField
+            label='Show Splash Screen'
+            htmlFor='splashEnabled'
+            checked={!!formData.showSplash}
+            onChange={() => {
+              const on = !formData.showSplash;
+              onFieldStored('showSplash', on); // stored at once: not an unsaved change
+              rememberSplash(on);
+              fetch('/api/settings', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                body: `showSplash=${on ? 1 : 0}`,
+              }).catch(() => {});
+            }}
+          />
+          <ImagePicker
+            endpoint='/api/splash'
+            resetEndpoint='/api/splash-reset'
+            maxSide={1024}
+            chooseLabel='Choose image…'
+            preview='/api/splash'
+            previewFallback='/splash.webp'
+          />
+        </div>
+        <div className='border-base-content/10 mt-5 border-t pt-4'>
+          <div className='font-medium'>Sidebar Logo</div>
+          <ImagePicker
+            endpoint='/api/logo'
+            resetEndpoint='/api/logo-reset'
+            maxSide={600}
+            chooseLabel='Choose logo…'
+            onChanged={() => window.dispatchEvent(new Event('gm:logo-changed'))}
+            preview='/api/logo'
+            previewFallback='/logo.webp'
+          />
         </div>
       </Section>
     </div>
@@ -1227,13 +1350,11 @@ export function WifiTab({
           <SettingsFormField label='Wi-Fi Password' htmlFor='wifiPassword' noMargin>
             {/* On the hotspot the machine sends a placeholder instead of the password; shown
                 empty, so typing doesn't add to it. Left empty, the placeholder is still sent
-                and the saved password is kept (handleSettings). */}
+                and the saved password is kept (handleSettings). No "Saved" hint (the owner,
+                2026-11-26): on a new board nothing is saved, and it said so anyway. */}
             <PasswordField
               id='wifiPassword'
               label='Wi-Fi Password'
-              placeholder={
-                formData.wifiPassword === '---unchanged---' ? 'Saved - type to replace' : undefined
-              }
               value={formData.wifiPassword === '---unchanged---' ? '' : formData.wifiPassword}
               onChange={onChange('wifiPassword')}
               shown={showWifiPassword}

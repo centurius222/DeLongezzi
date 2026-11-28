@@ -13,7 +13,8 @@
  *
  * The shot runs until the user stops it, or until MANUAL_SAFETY_DURATION_MS as
  * a backstop. Optionally it also stops at a weight target from the Bluetooth
- * scale, with the same overshoot compensation BrewProcess uses.
+ * scale, with the same overshoot compensation BrewProcess uses; then a scale that
+ * is disconnected for 5 s ends it too (985).
  *
  * Shaped after PumpProcess (stateless, no profile) rather than BrewProcess,
  * because a profile's phase timeline would end the shot behind the user's back
@@ -35,13 +36,32 @@ class ManualProcess : public Process {
                            unsigned long duration = MANUAL_SAFETY_DURATION_MS)
         : weightTarget(weightTarget), brewDelay(brewDelay), duration(duration) {
         started = millis();
+        hadScale = weightTarget > 0.0; // with STOP AT on, Controller::activate() starts it only with the scale
     }
 
     // Update the stop target on a RUNNING shot. Controller reads the target once
     // when the process is built (activate), so arming the stop-at-weight
     // mid-shot never took effect — the shot ran to the backstop with the old
     // target of 0. This setter lets setManualWeightTarget() re-arm a live shot.
-    void setWeightTarget(double grams) { weightTarget = grams; }
+    void setWeightTarget(double grams) {
+        // 985: switched on while the scale is away: wait until it is back, don't stop at once
+        if (weightTarget <= 0.0 && lostAt != 0) {
+            hadScale = false;
+            lostAt = 0;
+        }
+        weightTarget = grams;
+    }
+
+    // 985 (the owner): STOP AT needs the scale. Whether it is connected, told on every pass of the loop;
+    // a connected scale may be as quiet as it likes (some only send changes: a soak).
+    void setScaleConnected(bool connected) {
+        if (connected) {
+            hadScale = true;
+            lostAt = 0;
+        } else if (hadScale && lostAt == 0) {
+            lostAt = millis() | 1; // 0 = not lost
+        }
+    }
 
     // No brew valve on this build, and manual never drives the alt relay.
     bool isRelayActive() override { return false; }
@@ -143,6 +163,10 @@ class ManualProcess : public Process {
         if (weightTarget <= 0.0) {
             return true; // no target: only the stop button ends this
         }
+        // 985 (the owner): the scale has been disconnected for 5 s
+        if (lostAt != 0 && static_cast<long>(millis() - lostAt) > static_cast<long>(SCALE_LOST_MS)) {
+            return finish(PhaseExitReason::SCALE_LOST);
+        }
         // Stop early by what will still flow after the pump cuts. Same maths as
         // BrewProcess::currentPhaseExitReason(), including the 8 g clamp that
         // stops a noisy rate estimate from ending the shot prematurely.
@@ -203,6 +227,9 @@ class ManualProcess : public Process {
     bool ended = false;
     bool cupLifted = false; // a drop after the stop froze the shot's weight
     static constexpr double MANUAL_CUP_LIFT_DROP_G = 5.0;
+    static constexpr unsigned long SCALE_LOST_MS = 5000;
+    bool hadScale = false;    // connected at some time while STOP AT could need it
+    unsigned long lostAt = 0; // seen disconnected since (0 = connected, or never was)
     PhaseExitReason exitReason = PhaseExitReason::NONE;
     double currentVolume = 0.0;
     double baseline = 0.0;

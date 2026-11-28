@@ -9,6 +9,7 @@ import { CUSTOM_THEMES, VIDEOS, DIAGNOSTICS, WATERLEVEL, SCALES_INFO } from './r
 const machine = new DemoMachine();
 const themes = structuredClone(CUSTOM_THEMES);
 const videos = structuredClone(VIDEOS);
+const effects = { effects: [] }; // #209: BREW effects, kept in this browser only
 let beans = [];
 const startedAt = Date.now();
 
@@ -367,6 +368,13 @@ async function answer(url, init) {
     return json({ ok: true });
   }
   if (path === '/api/videos') return json(videos);
+  if (path === '/api/effects' && method === 'POST') {
+    const file = (await fields(init.body)).file;
+    Object.assign(effects, JSON.parse((await file?.text?.()) || '{"effects":[]}'));
+    note('effects stay in this browser');
+    return json({ success: true });
+  }
+  if (path === '/api/effects') return json(effects);
   if (path === '/api/video-name' && method === 'POST') {
     const v = videos.videos.find(v => v.id === id);
     if (v) v.name = (await fields(init.body)).name || v.name;

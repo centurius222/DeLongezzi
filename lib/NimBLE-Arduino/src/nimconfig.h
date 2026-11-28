@@ -1,6 +1,6 @@
 /* Changed for DeLongezzi (2026-10-10, kept in lib/ since build 969, 2026-10-22).
- * NimBLE-Arduino 1.4.3 as released, except these 4 settings, to free internal RAM:
- *   CONFIG_BT_NIMBLE_HOST_TASK_STACK_SIZE   4096 -> 3072
+ * NimBLE-Arduino 1.4.3 as released, except these 3 settings, to free internal RAM (the host task's
+ * stack is back to its own 4096 since 985, 2026-11-25: at 3072 down to 588 bytes were left):
  *   CONFIG_BT_NIMBLE_MEM_ALLOC_MODE         INTERNAL -> EXTERNAL (the host uses PSRAM)
  *   CONFIG_BT_NIMBLE_MSYS1_BLOCK_COUNT      12 -> 6
  *   CONFIG_BT_NIMBLE_ACL_BUF_COUNT          12 -> 4
@@ -178,7 +178,7 @@
 #endif
 
 #ifndef CONFIG_BT_NIMBLE_HOST_TASK_STACK_SIZE
-#define CONFIG_BT_NIMBLE_HOST_TASK_STACK_SIZE 3072
+#define CONFIG_BT_NIMBLE_HOST_TASK_STACK_SIZE 4096
 #endif
 
 #ifndef CONFIG_BT_NIMBLE_MEM_ALLOC_MODE_EXTERNAL

@@ -11,12 +11,26 @@
 #define BREW_SAFETY_DURATION_MS BREW_MAX_DURATION_MS
 #define BREW_MIN_VOLUMETRIC 5.0
 #define BREW_MAX_VOLUMETRIC 250.0
-#define DEFAULT_STANDBY_TIMEOUT_MS 900000
+#define DEFAULT_STANDBY_TIMEOUT_MS 1800000 // 30 min (PLAN_979.md #163; was 900000, 15 min)
+#define DEFAULT_THEME "uneob"               // "Neo" (PLAN_979.md #169; was "auto")
 #define MIN_TEMP 0
 #define MAX_TEMP 160
+// #228 (the owner): fixed limits. Steam never above 140; the emergency shutdown 150-170, 160 by default.
+#define STEAM_TEMP_MAX 140
+// #229 (the owner): hot water never above 100 (brew not capped)
+#define WATER_TEMP_MAX 100
+// 985 (the owner, 2026-11-24): Manual never above 130
+#define MANUAL_TEMP_MAX 130
+#ifdef DLZ_SHUTDOWN_TEST
+#define SHUTDOWN_TEMP_MIN 100 // TEST BUILD ONLY (-DDLZ_SHUTDOWN_TEST, #228): lets steam trip it
+#else
+#define SHUTDOWN_TEMP_MIN 150
+#endif
+#define SHUTDOWN_TEMP_MAX 170
+#define SHUTDOWN_TEMP_DEFAULT 160
 #define DEFAULT_TEMPERATURE_OFFSET 0
 #define DEFAULT_PRESSURE_SCALING 16.0f
-#define DEFAULT_PID "58.397,1.027,249.055,0.0"
+#define DEFAULT_PID "58.397,1.027,249.055,1" // v2.3.0 (the owner): the machine's own setting (was ...,0.0)
 #define DEFAULT_PUMP_MODEL_COEFFS "10.205,5.521"
 #define DEFAULT_PUMP_SLIP_COEFFS "0,0,0,0"
 #define DEFAULT_MDNS_NAME "delongezzi"
@@ -32,10 +46,10 @@
 // profiles never moves the manual target.
 #define MANUAL_SAFETY_DURATION_MS BREW_MAX_DURATION_MS
 #define DEFAULT_TARGET_MANUAL_TEMP 93
-#define DEFAULT_MANUAL_PRESSURE 9.0f // user 2026-09-23: start the manual slider at 9 bar (was 2)
+#define DEFAULT_MANUAL_PRESSURE 8.2f // v2.3.0 (the owner): the machine's own setting (was 9.0) // user 2026-09-23: start the manual slider at 9 bar (was 2)
 #define MANUAL_MIN_PRESSURE 0.0f
 #define MANUAL_MAX_PRESSURE 12.0f
-#define MANUAL_MAX_WEIGHT 100.0f
+#define MANUAL_MAX_WEIGHT 500.0f // 985 (the owner, 2026-11-25; was 100)
 // Averaging window for manual mode's displayed flow, in ms. Separate from
 // PREDICTIVE_TIME (4000), which smooths the stop prediction: a readout wants
 // a shorter window so it tracks what your hand is doing on the pressure.

@@ -141,6 +141,10 @@ export function usePumpFlowCalibration({ currentCoeffs, onApplied }) {
     const previousProfileId = machine.value.status.selectedProfileId;
     const profileToRestore =
       previousProfileId && previousProfileId !== CALIBRATION_PROFILE_ID ? previousProfileId : null;
+    let shotRunning = false; // started and not seen to end (R6-2)
+    // the end state is shown once the cleanup below is done (REVIEW_980.md R6-8: Retry did nothing
+    // while it ran, and Back cleared a log the cleanup then wrote into again)
+    let outcome = null;
 
     try {
       // Validate the existing coefficients first so a malformed value can't
@@ -166,7 +170,9 @@ export function usePumpFlowCalibration({ currentCoeffs, onApplied }) {
       // (or a status arriving in the same tick) can't slip past the listener.
       const shotEnd = waitForShotEnd();
       apiService.send({ tp: 'req:process:activate' });
+      shotRunning = true;
       await shotEnd;
+      shotRunning = false;
 
       pushLog('Shot finished. Fetching history...', 'ok');
       await new Promise(r => setTimeout(r, POST_SHOT_SETTLE_MS));
@@ -189,11 +195,18 @@ export function usePumpFlowCalibration({ currentCoeffs, onApplied }) {
       setResults({ oneBar, nineBar, newCoeffs });
 
       pushLog('Analysis complete.', 'ok');
-      setPhase(PHASE.DONE);
+      outcome = PHASE.DONE;
     } catch (err) {
       detachStatusListener();
+      // Left while the shot runs (the tab or page closed), or no end in 5 minutes: the shot is
+      // stopped first, before the profile goes back and the calibration profile is deleted
+      // (REVIEW_980.md R6-2: they went while the machine kept pumping it, nobody at the valve).
+      if (shotRunning) {
+        apiService.send({ tp: 'req:process:deactivate' });
+        pushLog('Calibration shot stopped.', 'warn');
+      }
       pushLog(`Error: ${err.message}`, 'err');
-      setPhase(PHASE.ERROR);
+      outcome = PHASE.ERROR;
     } finally {
       // Best-effort cleanup: put the user back on their previous profile and
       // remove the calibration profile from the machine. Failures here are
@@ -213,6 +226,7 @@ export function usePumpFlowCalibration({ currentCoeffs, onApplied }) {
         pushLog(`Could not delete calibration profile: ${e.message}`, 'warn');
       }
       inFlightRef.current = false;
+      if (outcome) setPhase(outcome);
     }
   }, [apiService, currentCoeffs, detachStatusListener, pushLog, waitForShotEnd]);
 

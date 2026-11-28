@@ -22,6 +22,7 @@ export function TurnDial({
   max = 9999,
   onChange,
   onDone,
+  onCancel, // a tap outside or Escape (default: the same as Done)
   children, // shown above the dial (Shot Notes puts the grinder dropdowns here)
 }) {
   const [step, setStep] = useState(defaultStep ?? steps[steps.length - 1]);
@@ -99,16 +100,16 @@ export function TurnDial({
   });
 
   useEffect(() => {
-    const esc = e => e.key === 'Escape' && onDone();
+    const esc = e => e.key === 'Escape' && (onCancel || onDone)();
     document.addEventListener('keydown', esc);
     return () => document.removeEventListener('keydown', esc);
-  }, [onDone]);
+  }, [onDone, onCancel]);
 
   // On <body>, so no parent's layout or transform can move or clip it.
   return createPortal(
     <div
       className='fixed inset-0 z-[10001] flex items-center justify-center bg-black/55 p-4'
-      onPointerDown={e => e.target === e.currentTarget && onDone()}
+      onPointerDown={e => e.target === e.currentTarget && (onCancel || onDone)()}
     >
       <div
         role='dialog'

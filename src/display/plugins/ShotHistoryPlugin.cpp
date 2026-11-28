@@ -1,4 +1,5 @@
 #include "ShotHistoryPlugin.h"
+#include <display/core/debugLog.h>
 
 #include <LittleFS.h>
 #include <SD_MMC.h>
@@ -12,7 +13,22 @@
 #include <display/models/shot_log_format.h>
 #include <display/util/PsramAllocator.h>
 
+// The web plugin's free figure (#177; REVIEW_980.md #5/#6): what a file takes in LittleFS, and a
+// file's change moved onto the figure. Only for the built-in storage (not an SD card).
+extern size_t webStoredBytes(size_t bytes);
+extern void webStorageFileChanged(size_t before, size_t after);
+
 namespace {
+size_t fileSizeOf(FS *fs, const String &path) {
+    if (!fs->exists(path))
+        return 0;
+    File f = fs->open(path, "r");
+    if (!f)
+        return 0;
+    const size_t n = f.size();
+    f.close();
+    return n;
+}
 constexpr float TEMP_SCALE = 10.0f;
 constexpr float PRESSURE_SCALE = 10.0f;
 constexpr float FLOW_SCALE = 100.0f;
@@ -310,17 +326,22 @@ void ShotHistoryPlugin::finishShot() {
     flushBuffer();
     // Patch header with sampleCount and duration
     header.sampleCount = sampleCount;
-    header.durationMs = millis() - shotStart;
+    // The pump's time (start to stop), as the panel showed it: the drip recording after the stop
+    // (up to 3 s with a scale) made History's time that much longer (shot #30: 29.4 s pumped, 32.7 s shown).
+    header.durationMs = shotPumpMs > 0 ? shotPumpMs : millis() - shotStart;
     header.finalExitReason = finalExitReason; // why the shot ended (last phase exit or manual abort)
     // The last recorded sample's weight: a tare or a lifted cup after the shot can't zero it.
     float finalWeight = lastBluetoothWeight;
     header.finalWeight = finalWeight > 0.0f ? encodeUnsigned(finalWeight, WEIGHT_SCALE, WEIGHT_MAX_VALUE) : 0;
     currentFile.seek(0, SeekSet);
     currentFile.write(reinterpret_cast<const uint8_t *>(&header), sizeof(header));
+    const size_t shotBytes = currentFile.size(); // for the free figure (#177)
     currentFile.close();
     isFileOpen = false;
     // Pump time, not the file's duration (that includes the drip recording after the stop).
     if (shotPumpMs < MIN_SHOT_DURATION_MS) { // Exclude failed shots and flushes
+        dlzDebugLine("SHOT not kept: the pump ran %lu.%lu s (under 15 s: failed, choked or a flush)", shotPumpMs / 1000,
+                     (shotPumpMs % 1000) / 100); // (#205)
         fs->remove("/h/" + currentId + ".slog");
 
         // If we created an early index entry, mark it as deleted
@@ -328,10 +349,26 @@ void ShotHistoryPlugin::finishShot() {
             markIndexDeleted(currentId.toInt());
         }
     } else {
+        {
+            // the kept shot (#205): how it ended is the R7-1 kind of check
+            static const char *const reasons[] = {"none", "weight target", "pressure target", "flow target",
+                                                  "water target", "time", "safety timeout", "stopped by hand",
+                                                  "scale lost", "no weight rise"}; // #223
+            const int g = finalWeight > 0.0f ? static_cast<int>(finalWeight * 10 + 0.5f) : 0;
+            dlzDebugLine("SHOT #%d kept: '%s', pump %lu.%lu s, %d.%d g, ended: %s", currentId.toInt(), header.profileName,
+                         shotPumpMs / 1000, (shotPumpMs % 1000) / 100, g / 10, g % 10,
+                         finalExitReason < 10 ? reasons[finalExitReason] : "?");
+        }
         controller->getSettings().setHistoryIndex(controller->getSettings().getHistoryIndex() + 1);
         // Saved at once (2026-10-19, review 3.1): left to the 5 s flush, a power-off right after the
         // shot kept the old number, and the next shot overwrote this one (and took its notes).
         controller->getSettings().save(true);
+        // the kept shot's size off the web plugin's free figure first (#177: it was never counted
+        // until the next storage walk, so the cleanup below saw more free space than there was)
+        if (!controller->isSDCard()) {
+            extern void webStorageTaken(size_t bytes);
+            webStorageTaken(shotBytes);
+        }
         cleanupHistory();
 
         // Always create a complete index entry via upsert.
@@ -541,7 +578,7 @@ uint16_t ShotHistoryPlugin::getSystemInfo() {
         if (process != nullptr && process->getType() == MODE_BREW) {
             auto *brewProcess = static_cast<BrewProcess *>(process);
             bool currentlyVolumetric = brewProcess->target == ProcessTarget::VOLUMETRIC &&
-                                       brewProcess->currentPhase.hasVolumetricTarget() && controller->isVolumetricAvailable();
+                                       brewProcess->currentPhase.countsWeight() && controller->isVolumetricAvailable(); // #223
             if (currentlyVolumetric) {
                 systemInfo |= SYSTEM_INFO_CURRENTLY_VOLUMETRIC;
             }
@@ -608,11 +645,8 @@ void ShotHistoryPlugin::cleanupHistory() {
     const auto tooMany = [&](size_t i) { return limit > 0 && slogFiles.size() - i > (size_t)limit; };
     for (size_t i = 0; i < slogFiles.size() && (freeSpace <= MIN_FREE_SPACE_BYTES || tooMany(i)); i++) {
         String fname = slogFiles[i];
-        File shotFile = fs->open(fname, "r");
-        if (shotFile) {
-            freeSpace += shotFile.size();
-            shotFile.close();
-        }
+        // what the file took, as it was taken at save (whole blocks: REVIEW_980.md #6)
+        freeSpace += webStoredBytes(fileSizeOf(fs, fname));
         int start = fname.lastIndexOf('/') + 1;
         int end = fname.lastIndexOf('.');
         uint32_t shotId = 0;
@@ -625,16 +659,20 @@ void ShotHistoryPlugin::cleanupHistory() {
         // (/h/7.json, see saveNotes()); the padded name is removed too, for old files.
         fs->remove(fname);
         String notesPath = fname.substring(0, fname.lastIndexOf('.')) + ".json";
+        freeSpace += webStoredBytes(fileSizeOf(fs, notesPath)); // its notes too (#5)
         fs->remove(notesPath);
         if (shotId > 0) {
-            fs->remove("/h/" + String(shotId) + ".json");
+            const String unpadded = "/h/" + String(shotId) + ".json";
+            freeSpace += webStoredBytes(fileSizeOf(fs, unpadded));
+            fs->remove(unpadded);
         }
         removed++;
     }
 
     if (removed > 0) {
         ESP_LOGI("ShotHistoryPlugin", "Cleaned up %u old shots (free space about %u bytes)", removed, freeSpace);
-        webStorageFreed(freeSpace - freeBefore); // the pages' meter, without a recount
+        if (!controller->isSDCard())
+            webStorageFreed(freeSpace - freeBefore); // the pages' meter, without a recount
     }
 }
 
@@ -663,9 +701,14 @@ void ShotHistoryPlugin::handleRequest(JsonDocument &request, JsonDocument &respo
         while (paddedId.length() < 6) {
             paddedId = "0" + paddedId;
         }
-        fs->remove("/h/" + paddedId + ".slog");
-        fs->remove("/h/" + paddedId + ".json");
-        fs->remove("/h/" + String(id.toInt()) + ".json"); // notes are saved unpadded (saveNotes())
+        // its files off the free figure (REVIEW_980.md #5): they were counted when saved
+        const String names[] = {"/h/" + paddedId + ".slog", "/h/" + paddedId + ".json",
+                                "/h/" + String(id.toInt()) + ".json"}; // notes are saved unpadded (saveNotes())
+        for (const String &name : names) {
+            const size_t had = controller->isSDCard() ? 0 : fileSizeOf(fs, name);
+            if (fs->remove(name) && had)
+                webStorageFileChanged(had, 0);
+        }
 
         // Mark as deleted in index
         markIndexDeleted(id.toInt());
@@ -719,10 +762,15 @@ void ShotHistoryPlugin::handleRequest(JsonDocument &request, JsonDocument &respo
             if (dir) {
                 dir.close();
             }
+            const bool counted = !controller->isSDCard(); // the free figure (REVIEW_980.md #5)
             for (const String &f : files) {
-                fs->remove(f);
+                const size_t had = counted ? fileSizeOf(fs, f) : 0;
+                if (fs->remove(f) && had)
+                    webStorageFileChanged(had, 0);
             }
-            fs->remove("/h/index.bin");
+            const size_t hadIndex = counted ? fileSizeOf(fs, "/h/index.bin") : 0;
+            if (fs->remove("/h/index.bin") && hadIndex)
+                webStorageFileChanged(hadIndex, 0);
             ensureIndexExists();
             response["msg"] = "Ok";
             response["deleted"] = static_cast<int>(files.size());
@@ -742,12 +790,16 @@ void ShotHistoryPlugin::handleRequest(JsonDocument &request, JsonDocument &respo
 }
 
 void ShotHistoryPlugin::saveNotes(const String &id, const JsonDocument &notes) {
-    File file = fs->open("/h/" + id + ".json", FILE_WRITE);
+    const String path = "/h/" + id + ".json";
+    const size_t had = controller->isSDCard() ? 0 : fileSizeOf(fs, path);
+    File file = fs->open(path, FILE_WRITE);
     if (file) {
         String notesStr;
         serializeJson(notes, notesStr);
-        file.print(notesStr);
+        const size_t wrote = file.print(notesStr);
         file.close();
+        if (!controller->isSDCard())
+            webStorageFileChanged(had, wrote); // the free figure (REVIEW_980.md #5)
     }
 }
 
@@ -853,6 +905,7 @@ bool ShotHistoryPlugin::appendToIndex(const ShotIndexEntry &entry) {
     }
 
     // Append entry
+    const size_t indexBefore = indexFile.size(); // for the free figure (REVIEW_980.md #5)
     indexFile.seek(0, SeekEnd);
     size_t written = indexFile.write(reinterpret_cast<const uint8_t *>(&entry), sizeof(entry));
     if (written != sizeof(entry)) {
@@ -868,6 +921,8 @@ bool ShotHistoryPlugin::appendToIndex(const ShotIndexEntry &entry) {
     indexFile.write(reinterpret_cast<const uint8_t *>(&header), sizeof(header));
 
     indexFile.close();
+    if (!controller->isSDCard())
+        webStorageFileChanged(indexBefore, indexBefore + sizeof(entry));
     ESP_LOGD("ShotHistoryPlugin", "Appended shot %u to index", entry.id);
     return true;
 }
@@ -1059,8 +1114,12 @@ void ShotHistoryPlugin::rebuildIndex() {
         pluginManager->trigger(startEvent);
     }
 
-    // Delete existing index
-    fs->remove("/h/index.bin");
+    // Delete existing index (its size off the free figure: REVIEW_980.md H2, the appends below are counted)
+    {
+        const size_t had = controller->isSDCard() ? 0 : fileSizeOf(fs, "/h/index.bin");
+        if (fs->remove("/h/index.bin") && had)
+            webStorageFileChanged(had, 0);
+    }
 
     // Create new empty index
     if (!ensureIndexExists()) {
@@ -1143,8 +1202,8 @@ void ShotHistoryPlugin::rebuildIndex() {
         int start = fileName.lastIndexOf('/') + 1;
         int end = fileName.lastIndexOf('.');
         uint32_t shotId = fileName.substring(start, end).toInt();
-        if (shotId > maxId) {
-            maxId = shotId;
+        if (shotId >= maxId) {
+            maxId = shotId + 1; // the counter is the next number: one past the newest shot (REVIEW_980.md H1)
         }
 
         // Create index entry

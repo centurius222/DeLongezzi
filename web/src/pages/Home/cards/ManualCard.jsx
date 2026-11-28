@@ -6,6 +6,7 @@ import { faPlus } from '@fortawesome/free-solid-svg-icons/faPlus';
 import { fmtElapsed } from '../utils.js';
 import { CupIcon } from './CupIcon.jsx';
 import {
+  brewArtGen,
   brewNumStyle,
   brewVideoId,
   brewVideoOnce,
@@ -18,6 +19,7 @@ import {
   releaseBrewAnim,
 } from '../../../utils/brewArt.js';
 import { Decor } from '../../../components/Holiday.jsx';
+import { EffectCanvas } from '../../../components/EffectCanvas.jsx';
 
 /* global globalThis */
 
@@ -40,7 +42,7 @@ const PRESSURE_FALLBACK = 9; // matches the firmware's DEFAULT_MANUAL_PRESSURE (
 const WEIGHT_KEY = 'manualWeightTarget';
 const WEIGHT_FALLBACK = 36;
 const WEIGHT_MIN = 1;
-const WEIGHT_MAX = 100;
+const WEIGHT_MAX = 500; // 985, as MANUAL_MAX_WEIGHT (constants.h)
 
 const clamp = (n, lo, hi, fallback) =>
   Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : fallback;
@@ -125,7 +127,7 @@ const RING_C = 2 * Math.PI * RING_R;
 const COMET_PATH =
   'M99.80 50.00 L99.72 48.03 L99.57 46.07 L99.33 44.12 L99.03 42.18 L98.64 40.26 L98.18 38.35 L97.64 36.47 L97.03 34.60 L96.35 32.77 L95.60 30.97 L94.77 29.20 L93.88 27.46 L92.92 25.76 L91.89 24.11 L90.81 22.49 L89.65 20.92 L88.44 19.40 L87.17 17.94 L85.85 16.52 L84.47 15.16 L83.03 13.85 L81.55 12.61 L80.02 11.42 L78.45 10.30 L76.84 9.24 L75.18 8.24 L73.49 7.32 L71.77 6.46 L70.01 5.67 L68.23 4.95 L66.42 4.31 L64.59 3.74 L62.74 3.24 L60.87 2.81 L58.99 2.46 L57.09 2.19 L55.19 1.99 L53.29 1.86 L51.38 1.82 L49.47 1.84 L47.57 1.95 L45.68 2.12 L43.80 2.38 L41.93 2.71 L40.07 3.11 L38.24 3.58 L36.43 4.13 L34.64 4.74 L32.88 5.43 L31.15 6.19 L29.45 7.01 L27.79 7.90 L26.17 8.85 L24.59 9.87 L23.05 10.95 L21.56 12.09 L20.12 13.28 L18.72 14.53 L17.38 15.84 L16.10 17.19 L14.88 18.60 L13.71 20.05 L12.61 21.55 L11.58 23.10 L11.58 23.10 L12.74 21.65 L13.94 20.25 L15.20 18.88 L16.50 17.57 L17.84 16.32 L19.24 15.11 L20.67 13.97 L22.15 12.88 L23.67 11.85 L25.23 10.88 L26.82 9.98 L28.44 9.14 L30.10 8.36 L31.78 7.65 L33.48 7.01 L35.21 6.43 L36.96 5.93 L38.72 5.49 L40.50 5.13 L42.29 4.83 L44.09 4.61 L45.89 4.46 L47.70 4.37 L49.50 4.36 L51.31 4.42 L53.10 4.55 L54.89 4.76 L56.67 5.03 L58.44 5.37 L60.18 5.78 L61.91 6.26 L63.62 6.81 L65.30 7.42 L66.96 8.09 L68.58 8.84 L70.18 9.64 L71.74 10.51 L73.26 11.43 L74.74 12.42 L76.19 13.46 L77.58 14.55 L78.94 15.70 L80.24 16.91 L81.50 18.16 L82.70 19.45 L83.85 20.80 L84.95 22.18 L85.99 23.61 L86.97 25.08 L87.90 26.58 L88.76 28.11 L89.56 29.68 L90.29 31.28 L90.96 32.90 L91.57 34.55 L92.11 36.22 L92.59 37.90 L92.99 39.60 L93.33 41.32 L93.60 43.05 L93.81 44.78 L93.94 46.52 L94.00 48.26 A 2.90 2.90 0 0 1 99.80 50.00 Z';
 
-function ProgressRing({ progress, spinning = false }) {
+export function ProgressRing({ progress, spinning = false }) {
   // Two modes on one overlay:
   //   spinning — the comet, meaning "pulling now". Progress toward a weight
   //              target is deliberately not shown: with no scale there is
@@ -166,8 +168,15 @@ ProgressRing.propTypes = { progress: PropTypes.number, spinning: PropTypes.bool 
 // tweak but a terrible way to travel 18 g, so holding accelerates: one step on
 // press, then a repeat every 120ms after a 400ms hold. Pointer events (not
 // mouse/touch) so it behaves the same under a finger and a cursor.
-function useHoldRepeat(onStep) {
+// Each repeat runs the latest step: the one from the press read the value shown at that moment,
+// so holding Stop at + set the same number again and again (one step in all) and holding
+// Temperature + kept showing +1 while the machine went on stepping up. off (Template V2's panel: a
+// button turned off while held, by a link drop or a machine error) ends the repeat at once; held on,
+// its release handlers are gone and Temperature + would go on to 160 °C. V1's steppers never pass it.
+export function useHoldRepeat(onStep, off = false) {
   const timers = useRef({ delay: null, repeat: null });
+  const step = useRef(onStep);
+  step.current = onStep;
 
   const stop = () => {
     clearTimeout(timers.current.delay);
@@ -176,14 +185,17 @@ function useHoldRepeat(onStep) {
   };
 
   const start = () => {
-    onStep();
+    step.current();
     stop();
     timers.current.delay = setTimeout(() => {
-      timers.current.repeat = setInterval(onStep, 120);
+      timers.current.repeat = setInterval(() => step.current(), 120);
     }, 400);
   };
 
   useEffect(() => stop, []);
+  useEffect(() => {
+    if (off) stop();
+  }, [off]);
 
   return {
     onPointerDown: start,
@@ -367,17 +379,10 @@ FlankStat.propTypes = {
 // colour (brighter on dark themes, darker on light ones).
 const BEZEL = 'color-mix(in oklab, var(--color-base-100) 78%, var(--color-base-content))';
 
-export function CupButton({
-  running,
-  elapsed,
-  glow,
-  heatProgress,
-  onClick,
-  size,
-  timeClass = 'text-6xl',
-  plain = false,
-  numStyle = null,
-}) {
+// The brew button's picture: its still when idle, its animation or video while a shot runs,
+// frozen after. Shared by CupButton and Template V2's BREW (components/panel/BrewButton.jsx), so
+// nothing is copied; its cleanups go with it.
+export function useBrewArt(running, plain = false) {
   // The library's video for now (the theme's pick, or Settings' one / shuffled one); plain:
   // always the original cup (the library's "Original cup" tile).
   const liveId = plain ? '' : brewVideoId.value;
@@ -408,7 +413,7 @@ export function CupButton({
       alive = false;
       releaseBrewAnim(videoId); // a theme left: its video stops downloading (2026-10-18)
     };
-  }, [videoId]);
+  }, [videoId, brewArtGen.value]); // #209: dropped art (an edited effect, a replaced video) comes back
   // Shuffling: a new shot may bring the next video (utils/brewArt.js onShotStart).
   const wasRunning = useRef(running);
   useEffect(() => {
@@ -439,6 +444,29 @@ export function CupButton({
       v.pause();
     }
   }, [art, running]);
+
+  return { art, animUrl, videoRef };
+}
+
+export function CupButton({
+  running,
+  elapsed,
+  glow,
+  heatProgress,
+  onClick,
+  size,
+  timeClass = 'text-6xl',
+  plain = false,
+  numStyle = null,
+}) {
+  const { art, animUrl, videoRef } = useBrewArt(running, plain);
+  // #209: an effect that can't be drawn here (no WebGL, a lost context) shows its still picture
+  const [fxFailed, setFxFailed] = useState(false);
+  useEffect(() => setFxFailed(false), [art]);
+  // a GPU context the browser took back (a tablet put the page away): tried again at the next shot
+  useEffect(() => {
+    if (running) setFxFailed(false);
+  }, [running]);
 
   return (
     <div data-slot='brew' className='relative flex shrink-0'>
@@ -477,7 +505,21 @@ export function CupButton({
         {/* Custom art fills the whole circle (the round button crops it) and
             replaces the heat ring: no comet around it (user 2026-09-24). */}
         {art &&
-          (art.video && (running || elapsed > 0) ? (
+          (art.effect && !fxFailed ? (
+            // #209: an effect stays on the button, idle too, so a shot starts on a ready canvas, its
+            // effect already compiled (review B10); its still underneath shows until the canvas has
+            // drawn (review B17)
+            <>
+              <img src={art.still} alt='' className='absolute inset-0 h-full w-full object-cover' />
+              <EffectCanvas
+                spec={art.effect}
+                running={running}
+                hold={running || elapsed > 0}
+                onFail={() => setFxFailed(true)}
+                className='absolute inset-0 h-full w-full'
+              />
+            </>
+          ) : art.video && (running || elapsed > 0) ? (
             <video
               ref={videoRef}
               src={art.videoUrl}

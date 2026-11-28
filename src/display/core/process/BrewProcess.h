@@ -13,6 +13,10 @@ class BrewProcess : public Process {
     Profile profile;
     ProcessTarget target;
     double brewDelay;
+    // A flush (set only by Controller::onFlush), not a shot: the status says which (WebUIPlugin, process.k).
+    // Not "a utility profile with no id": a profile file can have an empty id, and a utility profile run
+    // from Brew is a shot.
+    bool isFlush = false;
     unsigned int phaseIndex = 0;
     Phase currentPhase;
     ProcessPhase processPhase = ProcessPhase::RUNNING;
@@ -20,6 +24,7 @@ class BrewProcess : public Process {
     unsigned long currentPhaseStarted = 0;
     unsigned long previousPhaseFinished = 0;
     unsigned long finished = 0;
+    bool stoppedEarly = false; // ended by hand before its end (end(), R2-3)
     PhaseExitReason lastExitReason = PhaseExitReason::NONE; // why the most recent phase ended (for shot history)
     double currentVolume = 0;                               // most recent volume pushed
     float currentFlow = 0.0f;
@@ -85,10 +90,23 @@ class BrewProcess : public Process {
         if (target == ProcessTarget::VOLUMETRIC && !scaleLost &&
             millis() - (lastVolumeAt != 0 ? lastVolumeAt : processStarted) > SCALE_LOST_MS) {
             scaleLost = true;
-            ESP_LOGW("BrewProcess", "No scale reading for %lu ms: weight stop off, step times apply", SCALE_LOST_MS);
+            ESP_LOGW("BrewProcess", "No scale reading for %lu ms", SCALE_LOST_MS);
+        }
+        // #223 (owner): by weight only: no scale, no shot; Time / Whichever-first phases go on by their times
+        if (scaleLost && profile.needsScale()) {
+            return PhaseExitReason::SCALE_LOST;
+        }
+        // #223 (owner, C7): by weight only and the weight doesn't rise 1 g in 15 s of pumping (no cup, a frozen reading)
+        if (target == ProcessTarget::VOLUMETRIC && currentPhase.needsScale() && getPumpValue() > 0.0f) {
+            if (riseAt == 0 || currentVolume >= riseMark + 1.0) {
+                riseMark = currentVolume;
+                riseAt = millis();
+            } else if (millis() - riseAt > NO_RISE_MS) {
+                return PhaseExitReason::NO_WEIGHT_RISE;
+            }
         }
         return currentPhase.isFinished(target == ProcessTarget::VOLUMETRIC && !scaleLost, volume, timeInPhase, currentFlow,
-                                       currentPressure, waterPumped, profile.type);
+                                       currentPressure, waterPumped);
     }
 
     bool isCurrentPhaseFinished() { return currentPhaseExitReason() != PhaseExitReason::NONE; }
@@ -98,7 +116,7 @@ class BrewProcess : public Process {
     double getBrewVolume() const {
         double brewVolume = 0;
         for (const auto &phase : profile.phases) {
-            if (phase.hasVolumetricTarget()) {
+            if (phase.countsWeight()) { // #223: a Time phase's weight is not a stop
                 Target target = phase.getVolumetricTarget();
                 brewVolume = target.value;
             }
@@ -107,6 +125,8 @@ class BrewProcess : public Process {
     }
 
     double getNewDelayTime() {
+        if (stoppedEarly)
+            return -1; // stopped by hand before the weight: nothing to learn (R2-3)
         double newDelay = brewDelay + volumetricRateCalculator.getOvershootAdjustMillis(getBrewVolume(), currentVolume);
         if (newDelay <= 0.0 || newDelay >= PREDICTIVE_TIME) {
             return -1;
@@ -166,6 +186,11 @@ class BrewProcess : public Process {
         while ((reason = currentPhaseExitReason()) != PhaseExitReason::NONE && processPhase == ProcessPhase::RUNNING) {
             previousPhaseFinished = millis();
             lastExitReason = reason; // record why this phase ended for the shot history transition
+            if (reason == PhaseExitReason::SCALE_LOST || reason == PhaseExitReason::NO_WEIGHT_RISE) {
+                processPhase = ProcessPhase::FINISHED; // #223: the shot stops, not just this phase
+                finished = millis();
+                break;
+            }
             if (phaseIndex + 1 < profile.phases.size()) {
                 waterPumped = 0.0f;
                 phaseIndex++;
@@ -174,6 +199,7 @@ class BrewProcess : public Process {
                 phaseStartFlow = nextPhase.transition.adaptive ? currentFlow : getPumpFlow();
                 currentPhase = nextPhase;
                 currentPhaseStarted = millis();
+                riseAt = 0; // #223: the weight-rise watch starts again
                 computeEffectiveTargetsForCurrentPhase();
             } else {
                 processPhase = ProcessPhase::FINISHED;
@@ -183,6 +209,22 @@ class BrewProcess : public Process {
     }
 
     bool isActive() override { return processPhase == ProcessPhase::RUNNING; }
+
+    // Stopped by hand (REVIEW_980.md R2-3): the stop button never reaches the process
+    // (Controller::deactivateLocked only moves it aside), so a weight shot kept stepping on in the
+    // background on its last flow, could reach FINISHED and teach the stop-delay learning from a
+    // shot stopped early. Now it ends here, and a shot stopped before its end teaches nothing.
+    // (A shot that finished by itself is FINISHED already: unchanged.)
+    void end() override {
+        if (processPhase == ProcessPhase::RUNNING) {
+            processPhase = ProcessPhase::FINISHED;
+            finished = millis();
+            stoppedEarly = true;
+            // saved as stopped by hand (REVIEW_980.md R7-1): deactivate() calls end() before the
+            // shot history asks, and it takes a FINISHED shot's end reason from here
+            lastExitReason = PhaseExitReason::ABORTED;
+        }
+    }
 
     bool isComplete() override {
         if (target == ProcessTarget::TIME) {
@@ -194,7 +236,10 @@ class BrewProcess : public Process {
     int getType() override { return MODE_BREW; }
 
   private:
-    static constexpr unsigned long SCALE_LOST_MS = 2000;
+    static constexpr unsigned long SCALE_LOST_MS = 5000; // #223 (owner): 5 s, a short Bluetooth gap doesn't stop a shot
+    static constexpr unsigned long NO_RISE_MS = 15000;   // #223 (owner, C7)
+    double riseMark = 0.0;
+    unsigned long riseAt = 0;
     unsigned long lastVolumeAt = 0; // last scale reading (updateVolume)
     bool scaleLost = false;         // latched: no weight stop for the rest of the shot
     float phaseStartPressure = 0.0f;

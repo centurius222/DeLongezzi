@@ -7,6 +7,8 @@ export const PHASE_EXIT_REASON = Object.freeze({
   DURATION: 5,
   SAFETY: 6,
   ABORTED: 7,
+  SCALE_LOST: 8, // #223
+  NO_WEIGHT_RISE: 9,
 });
 
 const EXIT_REASON_META = Object.freeze({
@@ -49,6 +51,16 @@ const EXIT_REASON_META = Object.freeze({
     label: 'Manually stopped',
     stopReason: 'Manually Stopped',
     exitType: 'manual',
+  },
+  [PHASE_EXIT_REASON.SCALE_LOST]: {
+    label: 'Scale lost',
+    stopReason: 'Scale Lost',
+    exitType: 'scale',
+  },
+  [PHASE_EXIT_REASON.NO_WEIGHT_RISE]: {
+    label: 'No weight rise',
+    stopReason: 'No Weight Rise',
+    exitType: 'scale',
   },
 });
 

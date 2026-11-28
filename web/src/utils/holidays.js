@@ -19,6 +19,8 @@ const MOVED = { western: 'uwestern', pizza: 'upizzafriday' };
 
 const MODE_KEY = 'gaggimate-holiday-mode';
 const KEEP_KEY = 'gaggimate-keep-theme';
+const RANDOM_KEY = 'delongezzi-random-theme';
+const PLAIN_KEY = 'delongezzi-plain-page';
 
 // A custom theme's id is kept even before the list of custom themes has loaded.
 // 'off' (no themes at all, before 2026-10-07) is None now; with "Auto themes by date" OFF it is
@@ -26,6 +28,22 @@ const KEEP_KEY = 'gaggimate-keep-theme';
 function normalizeMode(mode) {
   mode = MOVED[mode] || mode;
   return HOLIDAYS.some(h => h.id === mode) || isCustomId(mode) ? mode : 'auto';
+}
+
+function readStoredRandom() {
+  try {
+    return localStorage.getItem(RANDOM_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function readStoredPlain() {
+  try {
+    return localStorage.getItem(PLAIN_KEY) === '1';
+  } catch {
+    return false;
+  }
 }
 
 function readStoredKeep() {
@@ -94,11 +112,34 @@ function customRule(when) {
 // (the built-in dated holidays first, then custom themes with a date, a range or an nth
 // weekday, then the weekly custom themes: Pizza Friday is one), else the picked one (`mode`).
 // keep: always the picked one.
-export function holidayFor(mode, date, custom = [], keep = false) {
+export function holidayFor(mode, date, custom = [], keep = false, random = false, pickDay = 0) {
   const known = HOLIDAYS.some(h => h.id === mode) || (isCustomId(mode) && custom.some(c => c.id === mode));
-  const picked = known ? mode : null;
+  const hand = known ? mode : null;
+  // Random daily ON: today's pick from all the themes instead of the one picked by hand; but a
+  // theme picked by hand today (pickDay; None too) wins until midnight (the owner, 2026-11-26: "if
+  // random is on, and i chose another theme, my pick should win, then after restart or next day
+  // midnight should continue doing whatever it was doing")
+  const picked = random && pickDay !== date ? randomFor(date, custom) || hand : hand;
   if (keep) return picked;
   return datedFor(date, custom) || picked;
+}
+
+// Random daily (PLAN_979.md #170; since 2026-11-26 every theme, the owner: "make all themes be part
+// of random", no more "In Random" switch per theme): all the themes, in a fixed shuffled order (by a
+// hash of each id), one per day in turn: every device shows the same one all day, it changes at
+// midnight, and none comes twice before all have been shown. No themes: null (the picked one stays).
+function idHash(id) {
+  let h = 2166136261;
+  for (let i = 0; i < id.length; i++) h = Math.imul(h ^ id.charCodeAt(i), 16777619);
+  return h >>> 0;
+}
+export function randomFor(date, custom = []) {
+  const pool = custom.slice().sort((a, b) => idHash(a.id) - idHash(b.id) || (a.id < b.id ? -1 : 1));
+  if (!pool.length) return null;
+  const day = Math.round(
+    (Date.UTC(Math.floor(date / 10000), Math.floor(date / 100) % 100 - 1, date % 100) - Date.UTC(2000, 0, 1)) / 86400000,
+  );
+  return pool[((day % pool.length) + pool.length) % pool.length].id;
 }
 
 function datedFor(date, custom) {
@@ -121,7 +162,27 @@ function datedFor(date, custom) {
 }
 
 export const holidayModeSignal = signal(readStoredMode());
+// the machine's settings have come at least once this page (themeManager.js): until then the pick above is only
+// this browser's last one, or none in a new or private window (2026-11-23: the menu flashed meanwhile)
+export const machineSettingsKnown = signal(false);
 export const keepThemeSignal = signal(readStoredKeep());
+export const randomThemeSignal = signal(readStoredRandom());
+// "Old style dashboard" (Settings > Web Settings, the owner, 2026-11-26): ON = the classic page, no picture
+// theme at all (picked, Random or dated); OFF = the picture themes as they were. Kept on the machine.
+export const plainPageSignal = signal(readStoredPlain());
+// The day (YYYYMMDD) a theme was picked by hand, 0 = none: from the machine, which keeps it in memory
+// only (a restart forgets it). With Random ON that pick shows instead until midnight.
+export const pickDaySignal = signal(0);
+export function setPickDay(day) {
+  pickDaySignal.value = Number(day) || 0;
+}
+// A theme picked by hand now (the theme picker, Settings' menu, Use now): this page shows it at once;
+// the day returned goes to the machine with the pick, so every device shows it too.
+export function notePickDay() {
+  const day = today();
+  setPickDay(day);
+  return day;
+}
 const todaySignal = signal(today());
 // A page left open (a wall tablet) changes over on the day itself.
 setInterval(() => {
@@ -149,7 +210,16 @@ export const holidayUntilText = h =>
 export const themePickLocked = computed(() => !keepThemeSignal.value && !!holidayToday.value);
 
 export const activeHoliday = computed(() =>
-  holidayFor(holidayModeSignal.value, todaySignal.value, customThemes.value, keepThemeSignal.value),
+  plainPageSignal.value
+    ? null
+    : holidayFor(
+    holidayModeSignal.value,
+    todaySignal.value,
+    customThemes.value,
+    keepThemeSignal.value,
+    randomThemeSignal.value,
+    pickDaySignal.value,
+      ),
 );
 
 // From the machine's settings (at startup and after Save) or the Settings select.
@@ -171,6 +241,35 @@ export function setKeepTheme(keep) {
   } catch {
     // Not remembered in this browser; the machine still has it.
   }
+}
+
+// Random daily (#170): from the machine's settings or the switch; and the switch itself.
+export function setRandomTheme(random) {
+  randomThemeSignal.value = !!random;
+  try {
+    localStorage.setItem(RANDOM_KEY, random ? '1' : '0');
+  } catch {
+    // Not remembered in this browser; the machine still has it.
+  }
+}
+// Old style dashboard (plainPageSignal): from the machine's settings or the switch; and the switch itself.
+export function setPlainPage(on) {
+  plainPageSignal.value = !!on;
+  try {
+    localStorage.setItem(PLAIN_KEY, on ? '1' : '0');
+  } catch {
+    // Not remembered in this browser; the machine still has it.
+  }
+}
+export function savePlainPage(on) {
+  setPlainPage(on);
+  sendTheme({ plainPage: !!on });
+}
+export function saveRandomTheme(random) {
+  setRandomTheme(random);
+  // switched ON: Random shows at once, not a theme picked by hand earlier today
+  if (random) setPickDay(0);
+  sendTheme(random ? { randomTheme: true, pickDay: 0 } : { randomTheme: false });
 }
 
 // Ticked or unticked in Settings or the theme picker: shown at once, kept on the machine.
@@ -216,7 +315,10 @@ function sendTheme(fields) {
 // A theme picked in the theme picker: shown at once, kept on the machine.
 export function saveThemePick(id) {
   setHolidayMode(id);
-  sendTheme({ holidayMode: id });
+  // a picture theme picked while the old style dashboard is on: that turns it off
+  const leave = plainPageSignal.value;
+  if (leave) setPlainPage(false);
+  sendTheme({ holidayMode: id, pickDay: notePickDay(), ...(leave ? { plainPage: false } : {}) });
 }
 
 // When each dated custom theme comes next, for the theme picker's calendar (Auto themes ON):

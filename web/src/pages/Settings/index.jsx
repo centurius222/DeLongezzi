@@ -33,7 +33,7 @@ import {
   BluetoothTabSkeleton,
   SystemTabSkeleton,
 } from '../../components/skeletons/SettingsSkeletons.jsx';
-import { GeneralTab, WifiTab, flushThemeSave } from './tabs/GeneralTab.jsx';
+import { GeneralTab, ThemesTab, WifiTab, flushThemeSave } from './tabs/GeneralTab.jsx';
 import { DashboardTab } from './tabs/DashboardTab.jsx';
 
 const LazyMachineTab = lazy(() => import('./tabs/MachineTab.jsx').then(m => m.MachineTab));
@@ -55,6 +55,7 @@ const loadSystemTab = () => import('./tabs/SystemTab.jsx');
 
 // Icons
 import { faSliders } from '@fortawesome/free-solid-svg-icons/faSliders';
+import { faPalette } from '@fortawesome/free-solid-svg-icons/faPalette';
 import { faTemperatureHalf } from '@fortawesome/free-solid-svg-icons/faTemperatureHalf';
 import { faCrosshairs } from '@fortawesome/free-solid-svg-icons/faCrosshairs';
 import { faPuzzlePiece } from '@fortawesome/free-solid-svg-icons/faPuzzlePiece';
@@ -63,7 +64,7 @@ import { faWifi } from '@fortawesome/free-solid-svg-icons/faWifi';
 import { faTableColumns } from '@fortawesome/free-solid-svg-icons/faTableColumns';
 import { faRotate } from '@fortawesome/free-solid-svg-icons/faRotate';
 import { faHeartbeat } from '@fortawesome/free-solid-svg-icons/faHeartbeat';
-import { pendingThemeSave } from '../../utils/customThemes.js';
+import { pendingThemeSaves } from '../../utils/customThemes.js';
 
 function splitPidString(pidString) {
   if (!pidString) return { pid: pidString, kf: '0.000' };
@@ -103,7 +104,8 @@ function parseAutoWakeupSchedules(autowakeupSchedules) {
 // colors through saveThemeSoon; the menu's theme button). Save Settings leaves these alone: its
 // copy from when the page opened put an older theme back, chosen since on another tab or device
 // (2026-10-21, build 963, review 3.6). Not an unsaved change either.
-const SAVED_WHEN_PICKED = ['webTheme', 'holidayMode', 'themeBg', 'themeAccent', 'themeText'];
+// pickDay: the day of a hand pick, sent with the pick (a page opened earlier sent its old one back).
+const SAVED_WHEN_PICKED = ['webTheme', 'holidayMode', 'themeBg', 'themeAccent', 'themeText', 'pickDay', 'plainPage'];
 
 // Order- and type-insensitive picture of the form (inputs give strings, the
 // machine returns numbers), for the "Unsaved changes" note in the footer.
@@ -174,12 +176,16 @@ function buildSubmitFormData(formData, autowakeupSchedules, restart) {
       key === 'brewVideo' ||
       key === 'brewVideoMode' ||
       key === 'keepTheme' ||
+      key === 'randomTheme' || // saved the moment it's flipped (Random daily, #170)
       key === 'hasDisplay' ||
       key === 'saveManualShots' || // saved the moment it's flipped (also on the Shot History page)
       key === 'lastGrinder' || // set from Shot Notes' grinder dropdown
       key === 'lastBasket' || // set from Shot Notes' basket pop-up
+      key === 'lastDoseIn' || // set from Shot Notes' Dose In dial
+      key === 'showSplash' || // saved the moment it's flipped (Settings > General)
       key === 'heatUpCheck' || // saved the moment it's flipped (Settings > Machine)
       key === 'btStandby' || // saved the moment it's flipped (Settings > Bluetooth)
+      key === 'savedScale' || // set only by connecting a scale (Bluetooth tab): a page opened earlier sent the old one back
       key === 'heatUpTrip' || // read only: the last trip
       key === 'ip' || // read only: the machine's addresses (Wi-Fi tab)
       key === 'lastIp' ||
@@ -231,7 +237,7 @@ export function Settings() {
   const apiService = useContext(ApiServiceContext);
   const { params } = useRoute();
   const tab = params.tab || 'general';
-  const isFormTab = ['general', 'machine', 'plugins', 'wifi'].includes(tab);
+  const isFormTab = ['general', 'themes', 'machine', 'plugins', 'wifi'].includes(tab);
 
   const [profiles, setProfiles] = useState([]);
   const [submitting, setSubmitting] = useState(false);
@@ -402,7 +408,7 @@ export function Settings() {
         .then(d => {
           if (!d) return;
           const fresh = transformFetchedSettings(d);
-          for (const key of ['pid', 'kf', 'brewDelay', 'grindDelay']) {
+          for (const key of ['pid', 'kf', 'brewDelay', 'grindDelay', 'showSplash']) {
             if (fresh[key] === undefined) continue;
             setFormData(prev => ({ ...prev, [key]: fresh[key] }));
             setSaved(prev => (prev === null ? prev : patchSnapshot(prev, key, fresh[key])));
@@ -449,10 +455,26 @@ export function Settings() {
       if (!fetchedSettings) return;
       setSubmitting(true);
       setSaveStatus(null);
-      // A custom theme open in Settings > Custom Themes is saved with the rest.
-      // An unnamed one stops the save (the editor shows why): nothing is saved, not half.
-      if (pendingThemeSave.current && (await pendingThemeSave.current()) === false) {
+      // Custom themes open in Settings > Custom Themes are saved with the rest (the regular and the
+      // Permanent list can each have one open, REVIEW_980.md R5-23). An unnamed one stops the save
+      // (the editor shows why): nothing is saved, not half.
+      let themeSave = null;
+      for (const saveOne of [...pendingThemeSaves]) {
+        const result = await saveOne();
+        if (result === false || result === 'failed') {
+          themeSave = result;
+          break;
+        }
+      }
+      if (themeSave === false) {
         setSaveStatus('unnamed');
+        setSubmitting(false);
+        return;
+      }
+      // the theme didn't save (its editor says why): nothing else is saved either, and the footer
+      // no longer says "Saved" (REVIEW_980.md R5-12)
+      if (themeSave === 'failed') {
+        setSaveStatus('themeFailed');
         setSubmitting(false);
         return;
       }
@@ -521,7 +543,17 @@ export function Settings() {
         }
         if (data?.format !== 'delongezzi-settings') {
           // An older export (the Settings page fields only): load it into the
-          // form, applied when you press Save.
+          // form, applied when you press Save. Anything else (a profile file, a list, null) is
+          // refused, not put into the form (REVIEW_980.md R5-14: null crashed Settings, a profile
+          // file went to the machine with the next Save).
+          const known =
+            data && typeof data === 'object' && !Array.isArray(data)
+              ? Object.keys(data).filter(k => k in (formData || {})).length
+              : 0;
+          if (known < 5) {
+            setImportStatus('failed');
+            return;
+          }
           setFormData(data);
           return;
         }
@@ -547,6 +579,8 @@ export function Settings() {
 
   const settingsTabs = [
     { id: 'general', label: 'General', icon: faSliders },
+    // everything about the looks, out of General (the owner, 2026-11-26)
+    { id: 'themes', label: 'Themes', icon: faPalette },
     { id: 'dashboard', label: 'Dashboard', icon: faTableColumns },
     { id: 'machine', label: 'Machine', icon: faTemperatureHalf, preload: loadMachineTab },
     { id: 'calibration', label: 'Calibration', icon: faCrosshairs, preload: loadCalibrationTab },
@@ -648,7 +682,22 @@ export function Settings() {
               formData={formData}
               onChange={onChange}
               setField={setField}
+              onFieldStored={onFieldStored}
               profiles={profiles}
+              currentTheme={currentTheme}
+              setCurrentTheme={setCurrentTheme}
+              handleThemeChange={handleThemeChange}
+            />
+          ))}
+        {tab === 'themes' &&
+          (isLoading ? (
+            <GeneralTabSkeleton />
+          ) : (
+            <ThemesTab
+              formData={formData}
+              onChange={onChange}
+              setField={setField}
+              onFieldStored={onFieldStored}
               currentTheme={currentTheme}
               setCurrentTheme={setCurrentTheme}
               handleThemeChange={handleThemeChange}

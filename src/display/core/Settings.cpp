@@ -83,6 +83,7 @@ bool JsonCodec<std::vector<AutoWakeupSchedule>>::read(JsonVariantConst in, std::
 }
 
 Settings::Settings() {
+    // read-only: on a new machine the namespace doesn't exist yet and every setting keeps its default
     preferences.begin(PREFERENCES_KEY, true);
     for (auto *property : registry) {
         property->load(preferences);
@@ -99,6 +100,9 @@ Settings::Settings() {
     if (!preferences.isKey("sr_i")) {
         sunriseIdle.initDefault(ColorConversion::toHex(sunriseR, sunriseG, sunriseB, sunriseW));
     }
+    // (979 #175: the one-time step that kept a machine from before 973 on its old values, steam 145,
+    // the chart timer off, 35 % / 100 %, is gone, the owner: "remove that code": an old backup flashed
+    // back stored 145 again. Every machine follows the current defaults unless changed by hand.)
     preferences.end();
 
     xTaskCreate(loopTask, "Settings::loop", 3072, this, 1, &taskHandle); // used ~1.3 KB (measured peak 2026-10-09 after a shot with the scale; trimmed to free fast memory)
@@ -126,7 +130,7 @@ int Settings::importAll(JsonObjectConst in) {
     for (auto *property : registry) {
         // Machine state, not preferences: the shot number counter (an older file
         // would make new shots reuse numbers of existing ones) and the one-shot
-        // portal switch.
+        // portal switch. (An older file's "dv" has no setting any more: not read.)
         const char *key = property->storageKey();
         if (strcmp(key, "hi") == 0 || strcmp(key, "bap") == 0)
             continue;
@@ -138,11 +142,17 @@ int Settings::importAll(JsonObjectConst in) {
     return applied;
 }
 
-void Settings::setTargetSteamTemp(const int target_steam_temp) { targetSteamTemp.set(target_steam_temp); }
+void Settings::setTargetSteamTemp(const int target_steam_temp) {
+    targetSteamTemp.set(target_steam_temp > STEAM_TEMP_MAX ? STEAM_TEMP_MAX : target_steam_temp); // #228
+}
 
-void Settings::setTargetWaterTemp(const int target_water_temp) { targetWaterTemp.set(target_water_temp); }
+void Settings::setTargetWaterTemp(const int target_water_temp) {
+    targetWaterTemp.set(target_water_temp > WATER_TEMP_MAX ? WATER_TEMP_MAX : target_water_temp); // #229
+}
 
-void Settings::setTargetManualTemp(const int target_manual_temp) { targetManualTemp.set(target_manual_temp); }
+void Settings::setTargetManualTemp(const int target_manual_temp) {
+    targetManualTemp.set(target_manual_temp > MANUAL_TEMP_MAX ? MANUAL_TEMP_MAX : target_manual_temp); // 985
+}
 
 void Settings::setTargetManualWeight(const float target_manual_weight) { targetManualWeight.set(target_manual_weight); }
 
@@ -166,6 +176,8 @@ void Settings::setBrewVideo(const String &id) { brewVideo.set(id); }
 
 void Settings::setBrewVideoMode(const String &mode) { brewVideoMode.set(mode); }
 void Settings::setKeepTheme(bool keep) { keepTheme.set(keep); }
+void Settings::setRandomTheme(bool random) { randomTheme.set(random); }
+void Settings::setPlainPage(bool on) { plainPage.set(on); }
 
 void Settings::setBrewNumOpacity(const int brew_num_opacity) { brewNumOpacity.set(brew_num_opacity); }
 
@@ -181,13 +193,20 @@ void Settings::setShotHistoryLimit(const int limit) { shotHistoryLimit.set(limit
 
 void Settings::setSaveManualShots(bool save) { saveManualShots.set(save); }
 
+void Settings::setShowSplash(bool on) { showSplash.set(on); }
+
 void Settings::setHeatUpCheck(bool on) { heatUpCheck.set(on); }
+void Settings::setShutdownTemp(const int temp) {
+    shutdownTemp.set(temp < SHUTDOWN_TEMP_MIN ? SHUTDOWN_TEMP_MIN : temp > SHUTDOWN_TEMP_MAX ? SHUTDOWN_TEMP_MAX : temp); // #228
+}
 
 void Settings::setBtStandby(bool on) { btStandby.set(on); }
 
 void Settings::setLastGrinder(const String &grinder) { lastGrinder.set(grinder); }
 
 void Settings::setLastBasket(const String &basket) { lastBasket.set(basket); }
+
+void Settings::setLastDoseIn(const String &dose) { lastDoseIn.set(dose); }
 
 void Settings::setTemperatureOffset(const int temperature_offset) { temperatureOffset.set(temperature_offset); }
 

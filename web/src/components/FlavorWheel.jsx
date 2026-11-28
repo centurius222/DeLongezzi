@@ -38,11 +38,18 @@ export function FlavorWheel({ initial = [], onDone, onClose }) {
     const a1 = ((i + 1) / n) * 2 * Math.PI - Math.PI / 2;
     const d = `M${pt(r, a0)} L${pt(R, a0)} A${R},${R} 0 0 1 ${pt(R, a1)} L${pt(r, a1)} A${r},${r} 0 0 0 ${pt(r, a0)} Z`;
     const am = (a0 + a1) / 2;
-    const tx = cx + 100 * Math.cos(am);
-    const ty = cy + 100 * Math.sin(am);
+    // the label on a white pill (#181, the owner: "put words inside white cell"): black on white,
+    // ~19:1 whatever the slice colour; 14 px, the count on a smaller second line. Measured to fit:
+    // "Chocolate" ~76 of the slice's 94 units of length, two lines 30 of its 32+ units of width.
+    const tx = cx + 104 * Math.cos(am);
+    const ty = cy + 104 * Math.sin(am);
     let rot = (am * 180) / Math.PI;
     if (rot > 90 || rot < -90) rot += 180;
     const count = picked.filter(f => FLAVOR_COLOR[f] === g.color).length;
+    const label = g.short || g.name;
+    const countText = count ? `${count} picked` : '';
+    const pillW = Math.max(label.length * 8.2, countText.length * 6.2) + 12;
+    const pillH = count ? 30 : 20;
     return (
       <g
         key={g.name}
@@ -51,23 +58,49 @@ export function FlavorWheel({ initial = [], onDone, onClose }) {
         aria-label={g.name}
         aria-pressed={i === open}
         className='cursor-pointer outline-none'
-        style={{ opacity: i === open ? 1 : 0.45 }}
         onClick={() => setOpen(i)}
         onKeyDown={e => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), setOpen(i))}
       >
-        <path d={d} fill={g.color} stroke='var(--color-base-100)' strokeWidth='2' />
-        <text
-          x={tx}
-          y={ty}
-          textAnchor='middle'
-          dominantBaseline='middle'
-          transform={`rotate(${rot} ${tx} ${ty})`}
-          fill='#160f0a'
-          style={{ font: '700 10.5px system-ui, sans-serif', pointerEvents: 'none' }}
-        >
-          {g.short || g.name}
-          {count ? ` · ${count}` : ''}
-        </text>
+        {/* only the slice colour fades when it isn't the open one; the label stays full strength */}
+        <path
+          d={d}
+          fill={g.color}
+          stroke='var(--color-base-100)'
+          strokeWidth='2'
+          style={{ opacity: i === open ? 1 : 0.45 }}
+        />
+        <g transform={`rotate(${rot} ${tx} ${ty})`} style={{ pointerEvents: 'none' }}>
+          <rect
+            x={tx - pillW / 2}
+            y={ty - pillH / 2}
+            width={pillW}
+            height={pillH}
+            rx='9'
+            fill='#ffffff'
+          />
+          <text
+            x={tx}
+            y={count ? ty - 6 : ty}
+            textAnchor='middle'
+            dominantBaseline='middle'
+            fill='#160f0a'
+            style={{ font: '700 14px system-ui, sans-serif' }}
+          >
+            {label}
+          </text>
+          {count ? (
+            <text
+              x={tx}
+              y={ty + 8}
+              textAnchor='middle'
+              dominantBaseline='middle'
+              fill='#160f0a'
+              style={{ font: '600 11px system-ui, sans-serif' }}
+            >
+              {countText}
+            </text>
+          ) : null}
+        </g>
       </g>
     );
   });

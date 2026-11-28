@@ -109,9 +109,11 @@ export function glowColours(neon, glow = 100) {
         .padStart(2, '0'),
     )
     .join('')}`;
-  // The core stays a neon tube's light inside at any glow (the slider only sets the edge and
-  // halo around it); only 0 % makes the letters flat, the colour itself.
-  const lit = a > 0 ? 1 : 0;
+  // The core turns from the colour itself (0 %) to a neon tube's white light (100 %) along the
+  // slider, with the edge and halo. It used to be white at any glow above 0: 0 to 1 % made 40 % of
+  // the slider's whole change and the rest was hard to see (PLAN_977.md #147, the owner: "it seems
+  // to do nothing after 5%").
+  const lit = a;
   return {
     a,
     core: toWhite(0.65 * lit),

@@ -19,7 +19,7 @@ void Heater::setup() {
 }
 
 void Heater::setupPid() {
-    simplePid->setSamplingFrequency(TUNER_OUTPUT_SPAN / 1000.0f);
+    simplePid->setSamplingFrequency(1000.0f / TUNER_OUTPUT_SPAN); // Hz: one pass per output span (R2-9)
     simplePid->setCtrlOutputLimits(0.0f, TUNER_OUTPUT_SPAN);
     simplePid->activateSetPointFilter(false);
     simplePid->activateFeedForward(false);
@@ -73,6 +73,12 @@ void Heater::loop() {
 
 void Heater::setSetpoint(float setpoint) {
     if (this->setpoint != setpoint) {
+        // A mode change (steam <-> brew, manual, water) moves the target 10 C or more at once: start
+        // the PID fresh, as a pass through Standby does (#224; upstream issue #991: the I part built
+        // up in steam kept the heater on above the brew target). + and - (1 C) keep it. The reset
+        // itself runs on the heater's task (loopPid), never in the middle of a PID pass.
+        if (std::fabs(setpoint - this->setpoint) >= PID_RESET_JUMP_C)
+            pidResetPending = true;
         this->setpoint = setpoint;
         ESP_LOGV(LOG_TAG, "Set setpoint %f°C", setpoint);
     }
@@ -113,7 +119,10 @@ void Heater::loopPid() {
 
     // Calculate and set disturbance feedforward BEFORE PID update
     // Only apply thermal feedforward when Kf>0, valve is open, and water is flowing
-    if (combinedKff > 0.0f && pumpFlowRate && *pumpFlowRate > 0.01f && valveStatus && *valveStatus != 0) {
+    // No valve pointer = no brew valve (#225): only while a shot runs (#226, the owner: never a flush,
+    // hot water or steam).
+    if (combinedKff > 0.0f && pumpFlowRate && *pumpFlowRate > 0.01f &&
+        (valveStatus != nullptr ? *valveStatus != 0 : shotActive.load())) {
         float currentFlowRate = *pumpFlowRate; // Use raw flow rate for fast response
         float disturbanceGain = calculateDisturbanceFeedforwardGain();
 
@@ -133,6 +142,11 @@ void Heater::loopPid() {
 
     } else {
         simplePid->setDisturbanceFeedforward(0.0f, 0.0f);
+    }
+
+    if (pidResetPending.exchange(false)) {
+        simplePid->reset(); // a mode change (#224, see setSetpoint)
+        ESP_LOGI(LOG_TAG, "PID reset: target now %.1f C", setpoint);
     }
 
     // Now run PID with proper feedforward integrated
@@ -301,19 +315,15 @@ float Heater::softPwm(uint32_t windowSize) {
     }
     float optimumOutput = output;
 
-    // PWM relay output
+    // PWM relay output. No "msNow > nextSwitchTime" check any more (REVIEW_980.md R2-1): after 49.7
+    // days millis() wraps to 0, that check stayed false and the relay never switched again (stuck ON =
+    // full heat until the 170 C cutoff). Upstream GaggiMate dropped it too. Proven with a fake-clock test.
     if (!relayStatus && static_cast<unsigned long>(optimumOutput) > (msNow - windowStartTime)) {
-        if (msNow > nextSwitchTime) {
-            nextSwitchTime = msNow;
-            relayStatus = true;
-            digitalWrite(heaterPin, HIGH);
-        }
+        relayStatus = true;
+        digitalWrite(heaterPin, HIGH);
     } else if (relayStatus && static_cast<unsigned long>(optimumOutput) < (msNow - windowStartTime)) {
-        if (msNow > nextSwitchTime) {
-            nextSwitchTime = msNow;
-            relayStatus = false;
-            digitalWrite(heaterPin, LOW);
-        }
+        relayStatus = false;
+        digitalWrite(heaterPin, LOW);
     }
     return optimumOutput;
 }
@@ -351,11 +361,13 @@ float Heater::calculateDisturbanceFeedforwardGain() {
 float Heater::calculateSafetyScaling(float tempError) {
     // tempError = temperature - setpoint
     // Use smoother, less aggressive safety scaling to reduce oscillations
-    if (tempError > 1.0f) {
-        return 0.0f; // No FF if more than 1.0°C above setpoint
+    // Up to 5 C over target (#226, the owner: a shot started at 95 with the target at 93 waited ~5 s
+    // for the heater with 1 C). Shots only (see loopPid), so flushes never get it.
+    if (tempError > FF_OVER_TARGET_C) {
+        return 0.0f; // No FF if more than FF_OVER_TARGET_C above setpoint
     } else if (tempError >= 0.0f) {
-        // Gradual reduction: 100% at 0°C error, 70% at +1.0°C error
-        return 0.7f + 0.3f * (1.0f - tempError / 1.0f);
+        // Gradual reduction: 100% at 0°C error, 70% at FF_OVER_TARGET_C
+        return 0.7f + 0.3f * (1.0f - tempError / FF_OVER_TARGET_C);
     } else if (tempError > -1.0f) {
         // Scale from 70% to 100% as temperature drops below setpoint
         return 0.7f + 0.3f * std::abs(tempError) / 1.0f;

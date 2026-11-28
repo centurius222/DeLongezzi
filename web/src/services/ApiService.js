@@ -3,6 +3,7 @@ import { rememberThemeSettings } from '../utils/themeManager.js';
 import { createContext } from 'preact';
 import { signal } from '@preact/signals';
 import uuidv4 from '../utils/uuid.js';
+import { dbg } from '../utils/pageLog.js';
 
 function randomId() {
   return Math.random()
@@ -62,6 +63,7 @@ export default class ApiService {
     try {
       const reason = this.dropReason || 'page load';
       const away = this.droppedAt ? Date.now() - this.droppedAt : 0;
+      dbg(`connection open (${reason}, away ${away} ms)`); // the debug log (#164)
       this.socket.send(JSON.stringify({ tp: 'req:hello', reason: `${reason} ${away}ms` }));
     } catch {
       // not important
@@ -120,6 +122,7 @@ export default class ApiService {
       this.dropReason = `closed ${event?.code ?? '?'}${event?.wasClean ? ' clean' : ''}`;
       this.droppedAt = Date.now();
     }
+    dbg(`connection dropped (${this.dropReason})`); // the debug log (#164)
     machine.value = {
       ...machine.value,
       connected: false,
@@ -243,6 +246,7 @@ export default class ApiService {
       selectedProfile: message.p,
       selectedProfileId: message.puid,
       brewTarget: !!message.bt,
+      brewRefused: message.br || 0, // #223: BREW refused (weight only, no scale), counted
       brewTargetDuration: message.btd || 0,
       volumetricAvailable: message.bta || false,
       grindTargetDuration: message.gtd || 0,
@@ -302,6 +306,7 @@ export const machine = signal({
     selectedProfileId: null,
     brewTargetDuration: 0,
     brewTargetVolume: 0,
+    brewRefused: 0,
     grindTargetDuration: 0,
     grindTargetVolume: 0,
     grindTarget: 0,

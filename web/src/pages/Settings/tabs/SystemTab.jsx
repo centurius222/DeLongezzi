@@ -206,8 +206,9 @@ export function SystemTab() {
     try {
       const settingsResponse = await fetch(`/api/settings`);
       const data = await settingsResponse.json();
-      delete data.wifiPassword;
-      delete data.haPassword;
+      // every password out, the hotspot's too (REVIEW_980.md R5-18: apPassword went into the
+      // file meant to be shared)
+      for (const key of Object.keys(data)) if (/password/i.test(key)) delete data[key];
       const coredumpBlob = await fetch(`/api/core-dump`).then(r => r.blob());
       let coredump = await imageUrlToBase64(coredumpBlob);
       coredump = coredump.substring(coredump.indexOf('base64,') + 7);
@@ -316,6 +317,10 @@ export function SystemTab() {
           <li>
             To flash either file, plug the board in by USB and write it at address 0x0 with esptool,
             or with Espressif&apos;s esptool web page in Chrome.
+          </li>
+          <li>
+            Only these two files or a full release .bin go at 0x0; a plain firmware.bin from a build
+            does not.
           </li>
         </ul>
       </Section>

@@ -4,11 +4,11 @@
 #include "remote_scales.h"
 #include "remote_scales_plugin_registry.h"
 #include <mutex>
+#include <freertos/semphr.h>
 
 void on_ble_measurement(float value);
 
 constexpr unsigned long UPDATE_INTERVAL_MS = 1000;
-constexpr unsigned int RECONNECTION_TRIES = 15;
 // A healthy BLE scale delivers its first weight notification within ~1 s of
 // connecting. Waiting longer than this for one means the ATT layer is wedged
 // (service discovery stalled) — see BLEScalePlugin::update() for the teardown.
@@ -117,6 +117,9 @@ class BLEScalePlugin : public Plugin {
     volatile bool connectInProgress = false;
     static void bleTask(void *arg);
     xTaskHandle bleTaskHandle = nullptr;
+    // wakeBleTask()'s own signal (985): the task notification belongs to the Bluetooth library's waits
+    StaticSemaphore_t wakeBuf;
+    SemaphoreHandle_t wakeSem = nullptr;
     void pluginLoop();
 
     // Request flags set by the main-loop event handlers, consumed by the BLE
@@ -160,7 +163,6 @@ class BLEScalePlugin : public Plugin {
     unsigned long lastUpdate = 0;
     unsigned long scanPhaseSince = 0; // when the current burst/rest phase began
     bool scanBursting = false;        // true while a burst is running
-    unsigned int reconnectionTries = 0;
 
     // Cached scale-metadata values used to avoid firing an event for each
     // unchanged poll tick. Reset when the scale disconnects.

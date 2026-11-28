@@ -27,7 +27,11 @@ void PluginManager::loop() {
 
 void PluginManager::on(const String &eventId, const EventCallback &callback) {
     ESP_LOGV("PluginManager", "Registering listener: %s", eventId.c_str());
-    listeners[std::string(eventId.c_str())].push_back(callback);
+    std::lock_guard<std::mutex> lock(listenersMutex);
+    auto &slot = listeners[std::string(eventId.c_str())];
+    auto next = slot ? std::make_shared<Listeners>(*slot) : std::make_shared<Listeners>();
+    next->push_back(callback);
+    slot = std::move(next);
 }
 
 Event PluginManager::trigger(const String &eventId) {
@@ -63,12 +67,20 @@ Event PluginManager::trigger(const String &eventId, const String &key, const flo
 
 void PluginManager::trigger(Event &event) {
     ESP_LOGV("PluginManager", "Triggering event: %s", event.id.c_str());
-    if (listeners.count(std::string(event.id.c_str()))) {
-        for (auto const &callback : listeners[std::string(event.id.c_str())]) {
-            callback(event);
-            if (event.stopPropagation) {
-                break;
-            }
+    std::shared_ptr<const Listeners> list;
+    {
+        std::lock_guard<std::mutex> lock(listenersMutex);
+        const auto it = listeners.find(std::string(event.id.c_str()));
+        if (it == listeners.end())
+            return;
+        list = it->second;
+    }
+    if (!list)
+        return;
+    for (auto const &callback : *list) {
+        callback(event);
+        if (event.stopPropagation) {
+            break;
         }
     }
 }

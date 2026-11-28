@@ -3,6 +3,7 @@ import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { faHeartbeat } from '@fortawesome/free-solid-svg-icons/faHeartbeat';
 import Section from '../../../components/Card.jsx';
 import { HeatUpCheckCell } from './MachineTab.jsx';
+import { debugOn, debugUntil, dbg, flushDebug, setDebugUntil } from '../../../utils/pageLog.js';
 
 // Status chip: green/red dot + label. ok=null -> neutral (unknown/disabled).
 // OK in green and faults in red, the words too, not only the dot (user 2026-10-22). Fixed
@@ -268,7 +269,115 @@ function DiagnosticsTab({ formData, setField }) {
         <Row label='WiFi RSSI' value={`${diag.rssi} dBm`} />
         <div className='text-base-content/60 text-xs'>Auto-refreshes every 2 s.</div>
       </Section>
+      <DebugLogSection />
     </div>
+  );
+}
+
+// Debug log (PLAN_979.md #164): the switch, the last 20 lines, Download and Clear.
+const DEBUG_DAY = 24 * 60 * 60 * 1000;
+function DebugLogSection() {
+  const on = debugOn();
+  const [text, setText] = useState('');
+  const [busy, setBusy] = useState(false);
+  const read = async () => {
+    setBusy(true);
+    try {
+      await flushDebug(); // this page's waiting lines first
+      const r = await fetch('/api/debug-log', { cache: 'no-store' });
+      setText(r.ok ? await r.text() : '');
+    } catch {
+      // the machine away: keep what is shown
+    }
+    setBusy(false);
+  };
+  useEffect(() => {
+    read();
+  }, []);
+  const set = async (until, clear = false) => {
+    const body = new URLSearchParams(clear ? { clear: '1' } : { until: String(until) });
+    try {
+      await fetch('/api/debug-log-set', { method: 'POST', body });
+      if (!clear) {
+        setDebugUntil(until);
+        if (until) dbg('debug log switched ON');
+      }
+    } catch {
+      // not saved: the switch shows the machine's value at the next settings read
+    }
+    read();
+  };
+  const download = async () => {
+    await flushDebug();
+    const r = await fetch('/api/debug-log', { cache: 'no-store' });
+    const blob = new Blob([r.ok ? await r.text() : ''], { type: 'text/plain' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `delongezzi-debug-${new Date().toISOString().slice(0, 10)}.txt`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  };
+  const lines = text.trimEnd().split('\n').filter(Boolean);
+  return (
+    <Section title='Debug log'>
+      <label className='flex cursor-pointer items-center gap-2 text-sm font-semibold'>
+        Debug log
+        <span className={on ? 'opacity-40' : ''}>OFF</span>
+        <input
+          type='checkbox'
+          role='switch'
+          className='toggle toggle-primary'
+          checked={on}
+          onChange={e => set(e.currentTarget.checked ? Date.now() + DEBUG_DAY : 0)}
+        />
+        <span className={on ? '' : 'opacity-40'}>ON</span>
+      </label>
+      <div className='text-base-content/60 text-xs'>
+        {on
+          ? `Turns itself OFF after 24 h of machine running time: ${Math.max(1, Math.round((debugUntil.value - Date.now()) / 3600000))} h left. `
+          : ''}
+        Every open page notes the theme list, pictures, saves, the connection, the scale and slow
+        loads. Keeps the newest 750 to 1500 lines ({lines.length} now).
+      </div>
+      <pre className='bg-base-200 max-h-80 overflow-auto rounded p-2 text-xs whitespace-pre-wrap'>
+        {lines.length ? lines.slice(-20).join('\n') : 'Empty.'}
+      </pre>
+      <div className='flex flex-wrap gap-2'>
+        <button type='button' className='btn btn-sm' disabled={busy} onClick={read}>
+          Refresh
+        </button>
+        <button
+          type='button'
+          className='btn btn-sm btn-primary'
+          disabled={!lines.length}
+          onClick={download}
+        >
+          Download log
+        </button>
+        <button
+          type='button'
+          className='btn btn-sm'
+          disabled={!lines.length}
+          onClick={() => confirm('Clear the debug log?') && set(0, true)}
+        >
+          Clear
+        </button>
+        {/* the logs that run whatever the switch says, read only, each in a new tab (the owner,
+            2026-11-26): the permanent log (this run; the run before the last restart) and the
+            Diagnostics data, which holds the last 40 requests and the slow hold-ups */}
+        <span className='ml-auto flex flex-wrap items-center gap-3 text-sm'>
+          <a href='/api/log' target='_blank' rel='noopener noreferrer' className='link link-primary'>
+            Permanent log
+          </a>
+          <a href='/api/log?prev=1' target='_blank' rel='noopener noreferrer' className='link link-primary'>
+            Previous run
+          </a>
+          <a href='/api/diagnostics' target='_blank' rel='noopener noreferrer' className='link link-primary'>
+            Requests
+          </a>
+        </span>
+      </div>
+    </Section>
   );
 }
 

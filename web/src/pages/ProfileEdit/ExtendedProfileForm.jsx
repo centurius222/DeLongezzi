@@ -1,7 +1,7 @@
 import Card from '../../components/Card.jsx';
 import { Spinner } from '../../components/Spinner.jsx';
 import { ExtendedProfileChart } from '../../components/ExtendedProfileChart.jsx';
-import { useState } from 'preact/hooks';
+import { useEffect, useState } from 'preact/hooks';
 import { ExtendedPhase } from './ExtendedPhase.jsx';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { faChevronLeft } from '@fortawesome/free-solid-svg-icons/faChevronLeft';
@@ -9,11 +9,32 @@ import { faChevronRight } from '@fortawesome/free-solid-svg-icons/faChevronRight
 import { faPlus } from '@fortawesome/free-solid-svg-icons/faPlus';
 import { faTrashCan } from '@fortawesome/free-solid-svg-icons/faTrashCan';
 import { getProfilePhases, removePhaseAt, updatePhaseAt } from './profilePhases.js';
+import { prepareForSave } from '../../utils/stopBy.js';
+import { parseBinaryIndex } from '../ShotHistory/parseBinaryIndex.js';
+import { fetchWhenNotBusy } from '../../utils/busyFetch.js';
 
 export function ExtendedProfileForm(props) {
   const { data, onChange, onSave, saving = true, pressureAvailable = false } = props;
   const phases = getProfilePhases(data);
   const [currentPhaseIndex, setCurrentPhaseIndex] = useState(0);
+  // #223: the last shot with this profile, so the chart draws a Weight phase as long as it took
+  const [lastShotS, setLastShotS] = useState(null);
+  useEffect(() => {
+    if (!data?.id) return undefined;
+    let alive = true;
+    fetchWhenNotBusy('/api/history/index.bin', { tries: 5, delay: 600 })
+      .then(r => (r.ok ? r.arrayBuffer() : null))
+      .then(buf => {
+        if (!alive || !buf) return;
+        const mine = parseBinaryIndex(buf).entries.filter(e => !e.deleted && e.profileId === data.id);
+        mine.sort((a, b) => b.id - a.id);
+        if (mine[0]?.duration > 0) setLastShotS(mine[0].duration / 1000);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [data?.id]);
 
   const onFieldChange = (field, value) => {
     onChange({
@@ -66,7 +87,7 @@ export function ExtendedProfileForm(props) {
     <form
       onSubmit={e => {
         e.preventDefault();
-        onSave(data);
+        onSave(prepareForSave(data)); // #223
       }}
     >
       <div className='grid grid-cols-1 gap-4 lg:grid-cols-10'>
@@ -98,32 +119,11 @@ export function ExtendedProfileForm(props) {
               aria-label='Optional description for this profile'
             />
           </div>
-          <div className='form-control'>
-            <label htmlFor='temperature' className='mb-2 block text-sm font-medium'>
-              Temperature
-            </label>
-            <div className='input-group'>
-              <label htmlFor='temperature' className='input w-full'>
-                <input
-                  id='temperature'
-                  name='temperature'
-                  type='number'
-                  className='grow'
-                  value={data?.temperature}
-                  onChange={e => onFieldChange('temperature', e.target.value)}
-                  aria-label='Temperature in degrees Celsius'
-                  min='0'
-                  max='150'
-                  step='0.1'
-                />
-                <span aria-label='degrees Celsius'>°C</span>
-              </label>
-            </div>
-          </div>
         </Card>
         <Card sm={10}>
           <ExtendedProfileChart
             data={{ ...data, phases }}
+            weightPhaseSeconds={lastShotS}
             selectedPhase={currentPhaseIndex}
             className='max-h-72 w-full'
             onPhaseClick={setCurrentPhaseIndex}
@@ -183,6 +183,8 @@ export function ExtendedProfileForm(props) {
                 onChange={phase => onPhaseChange(currentPhaseIndex, phase)}
                 onRemove={() => onPhaseRemove(currentPhaseIndex)}
                 pressureAvailable={pressureAvailable}
+                profileTemperature={data?.temperature}
+                profileType='pro'
               />
             ) : (
               <p className='text-base-content/60 text-sm'>

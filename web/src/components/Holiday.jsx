@@ -2,6 +2,7 @@ import { PREVIEW } from '../utils/themePreview.js';
 import { useEffect, useState } from 'preact/hooks';
 import { activeHoliday } from '../utils/holidays.js';
 import { customThemes, isCustomId, loadCustomThemes } from '../utils/customThemes.js';
+import { panelTheme } from '../utils/panelTheme.js';
 import { noteShown, pageNote } from '../utils/pageLog.js';
 import { glowColours, neonShades, nudgeVars, themeCss } from '../utils/customThemeFit.js';
 import '../customTheme.css';
@@ -77,27 +78,36 @@ const fontScale = k => {
 // id -> [label, CSS family, size scale for wide fonts] (the files: customFonts.css)
 export const FONT_LIST = {
   timecircuits: ['Time Circuits (Back to the Future)', "'Time Circuits'"],
-  digitaldream: ['Digital Dream (LED clock)', "'Digital Dream'", 0.7],
-  pocketcalc: ['Pocket Calculator (LCD)', "'Pocket Calculator'"],
-  pixelnes: ['Pixel NES (retro game)', "'Pixel NES'"],
-  minecraft: ['Minecraft (blocky)', "'Minecraft'"],
-  neonpixel: ['Neon Pixel (neon sign)', "'Neon Pixel'"],
-  collegiate: ['SF Collegiate (sports jersey)', "'SF Collegiate'"],
-  typewriter: ['Typewriter (vintage)', "'Typewriter'"],
-  spaceage: ['Space Age (sci-fi)', "'Space Age'", 0.9],
-  frozencrystal: ['Frozen Crystal (winter)', "'Frozen Crystal'"],
-  timebomb: ['Ticking Time Bomb (countdown)', "'Ticking Time Bomb'"],
+  anton: ['Anton', "'Anton'"],
+  bungee: ['Bungee', "'Bungee'", 0.7],
+  bangers: ['Bangers', "'Bangers'"],
+  luckiestguy: ['Luckiest Guy', "'Luckiest Guy'", 0.85],
+  blackopsone: ['Black Ops One', "'Black Ops One'", 0.65],
+  titanone: ['Titan One', "'Titan One'", 0.75],
+  orbitron: ['Orbitron Black', "'Orbitron'", 0.62],
+  creepster: ['Creepster', "'Creepster'"],
+  rye: ['Rye', "'Rye'", 0.7],
+  pressstart2p: ['Press Start 2P', "'Press Start 2P'", 0.52],
+  racingsansone: ['Racing Sans One', "'Racing Sans One'", 0.7],
+  pacifico: ['Pacifico', "'Pacifico'", 0.75],
+  wallpoet: ['Wallpoet', "'Wallpoet'", 0.5],
 };
 export const FONTS = Object.fromEntries(
   Object.entries(FONT_LIST).map(([id, [, family, scale]]) => [id, fontRules(family) + (scale ? fontScale(scale) : '')]),
 );
 
+import { packPictureDue, packPictureUrl } from '../utils/packPicture.js';
+export { packPictureUrl }; // its importers as before
+
 // A custom theme (Settings > Custom Themes): the master layout (customTheme.css) is
 // switched on with <html data-custom-theme>; the picture, its bars' colours, the theme's
 // colours and its nudges are set as CSS variables, and its colour rules added.
+// Template V2: until the machine's list has come, the panel's remembered theme
+// (utils/panelTheme.js), so the panel has its picture, colours and moves at once.
 export function CustomThemeStyles() {
   const id = activeHoliday.value;
-  const theme = isCustomId(id) ? customThemes.value.find(t => t.id === id) : null;
+  const theme =
+    (isCustomId(id) ? customThemes.value.find(t => t.id === id) : null) || panelTheme.value;
   useEffect(() => {
     if (!PREVIEW) loadCustomThemes();
   }, []);
@@ -108,12 +118,20 @@ export function CustomThemeStyles() {
     theme &&
     (theme.pictureUrl || `/custom/${theme.id}/page.webp?v=${encodeURIComponent(theme.tag || '')}`);
   useEffect(() => {
+    packPictureDue.value = !!pictureUrl; // brewArt.js: the BREW video waits while it comes
     if (!pictureUrl) return undefined;
     const root = document.documentElement;
-    const show = url => root.style.setProperty('--pack-picture', `url(${url})`);
+    const show = url => {
+      root.style.setProperty('--pack-picture', `url(${url})`);
+      packPictureUrl.value = url;
+    };
+    const hide = () => {
+      root.style.removeProperty('--pack-picture');
+      packPictureUrl.value = null;
+    };
     if (PREVIEW || pictureUrl.startsWith('blob:')) {
       show(pictureUrl); // the editor's own picture, already in the browser
-      return () => root.style.removeProperty('--pack-picture');
+      return hide;
     }
     let alive = true;
     let timer = null;
@@ -142,7 +160,7 @@ export function CustomThemeStyles() {
     return () => {
       alive = false;
       clearTimeout(timer);
-      root.style.removeProperty('--pack-picture');
+      hide();
     };
   }, [pictureUrl]);
   useEffect(() => {

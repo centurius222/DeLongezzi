@@ -19,6 +19,7 @@ import { Spinner } from '../../components/Spinner.jsx';
 import { ExtendedProfileForm } from './ExtendedProfileForm.jsx';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { faFileExport } from '@fortawesome/free-solid-svg-icons/faFileExport';
+import { prepareForSave } from '../../utils/stopBy.js';
 
 Chart.register(
   LineController,
@@ -55,6 +56,7 @@ export function ProfileEdit() {
               valve: 1,
               pump: 100,
               duration: 3,
+              stopBy: 'time',
               transition: {
                 type: 'instant',
                 duration: 0,
@@ -68,6 +70,7 @@ export function ProfileEdit() {
               valve: 1,
               pump: 0,
               duration: 5,
+              stopBy: 'time',
               transition: {
                 type: 'instant',
                 duration: 0,
@@ -80,7 +83,8 @@ export function ProfileEdit() {
               phase: 'brew',
               valve: 1,
               pump: 100,
-              duration: 20,
+              duration: 180, // #223 (owner Q3): stops at 36 g; 180 s is the safety limit
+              stopBy: 'weight',
               targets: [
                 {
                   type: 'volumetric',
@@ -110,7 +114,15 @@ export function ProfileEdit() {
   const onSave = useCallback(
     async data => {
       setSaving(true);
-      const response = await apiService.request({ tp: 'req:profiles:save', profile: data });
+      let response;
+      try {
+        response = await apiService.request({ tp: 'req:profiles:save', profile: data });
+      } catch (e) {
+        // no answer (connection drop, 30 s): stay on the editor with the changes (R5-13)
+        setSaving(false);
+        alert(`Not saved: ${e?.message || e}`);
+        return;
+      }
       if (response?.error) {
         // Not saved (e.g. storage full): stay on the editor with the changes.
         setSaving(false);
@@ -124,10 +136,8 @@ export function ProfileEdit() {
     [apiService, params.id, location],
   );
   const onConvert = useCallback(() => {
-    setData({
-      ...data,
-      type: 'pro',
-    });
+    // #223 (B3): Stop by written with the Simple rule first, then each phase gets the temperature
+    setData(prepareForSave({ ...prepareForSave(data), type: 'pro' }));
   }, [data, setData]);
 
   if (loading) {

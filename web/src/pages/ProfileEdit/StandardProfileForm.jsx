@@ -7,6 +7,9 @@ import { faPlus } from '@fortawesome/free-solid-svg-icons/faPlus';
 import { faTrashCan } from '@fortawesome/free-solid-svg-icons/faTrashCan';
 import { Tooltip } from '../../components/Tooltip.jsx';
 import { getProfilePhases, removePhaseAt, updatePhaseAt } from './profilePhases.js';
+import { onNumber, restoreNumber } from './numberField.js';
+import { useRef } from 'preact/hooks';
+import { SAFETY_DEFAULT, STOP_CHOICES, prepareForSave, shown, stopByOf, stopSentence } from '../../utils/stopBy.js';
 
 export function StandardProfileForm(props) {
   const { data, onChange, onSave, saving = true, pressureAvailable = false } = props;
@@ -54,7 +57,7 @@ export function StandardProfileForm(props) {
     <form
       onSubmit={e => {
         e.preventDefault();
-        onSave(data);
+        onSave(prepareForSave(data)); // #223
       }}
     >
       <div className='grid grid-cols-1 gap-4 lg:grid-cols-10'>
@@ -86,28 +89,6 @@ export function StandardProfileForm(props) {
               aria-label='Optional description for this profile'
             />
           </div>
-          <div className='form-control'>
-            <label htmlFor='temperature' className='mb-2 block text-sm font-medium'>
-              Temperature
-            </label>
-            <div className='input-group'>
-              <label htmlFor='temperature' className='input w-full'>
-                <input
-                  id='temperature'
-                  name='temperature'
-                  type='number'
-                  className='grow'
-                  value={data?.temperature}
-                  onChange={e => onFieldChange('temperature', e.target.value)}
-                  aria-label='Temperature in degrees Celsius'
-                  min='0'
-                  max='150'
-                  step='0.1'
-                />
-                <span aria-label='degrees Celsius'>°C</span>
-              </label>
-            </div>
-          </div>
         </Card>
 
         <Card sm={10} title='Brew Phases'>
@@ -128,6 +109,8 @@ export function StandardProfileForm(props) {
                   onChange={phase => onPhaseChange(index, phase)}
                   onRemove={() => onPhaseRemove(index)}
                   pressureAvailable={pressureAvailable}
+                  temperature={data?.temperature}
+                  onTemperatureChange={v => onFieldChange('temperature', v)}
                 />
               </div>
             ))}
@@ -166,7 +149,7 @@ export function StandardProfileForm(props) {
   );
 }
 
-function Phase({ phase, index, onChange, onRemove, pressureAvailable }) {
+function Phase({ phase, index, onChange, onRemove, pressureAvailable, temperature, onTemperatureChange }) {
   const onFieldChange = (field, value) => {
     onChange({
       ...phase,
@@ -196,6 +179,24 @@ function Phase({ phase, index, onChange, onRemove, pressureAvailable }) {
   const targets = phase?.targets || [];
   const volumetricTarget = targets.find(t => t.type === 'volumetric') || {};
   const targetWeight = volumetricTarget?.value || 0;
+
+  // #223 Stop by (owner 2026-11-20): the time a phase had before Weight comes back if switched away (B10)
+  const kept = useRef({});
+  const by = stopByOf(phase, 'standard');
+  const pickStop = to => {
+    if (to === by) return;
+    const k = (kept.current[index] = kept.current[index] || {});
+    const next = { ...phase, stopBy: to };
+    if (to === 'weight') {
+      k.time = phase.duration;
+      if (!(Number(phase.duration) >= SAFETY_DEFAULT)) next.duration = SAFETY_DEFAULT;
+    } else if (by === 'weight' && k.time !== undefined) {
+      next.duration = k.time;
+    }
+    if (to === 'time') k.weight = targetWeight || k.weight;
+    else if (!(targetWeight > 0)) next.targets = [{ type: 'volumetric', value: k.weight || 36 }];
+    onChange(next);
+  };
 
   const pumpPower = isNumber(phase.pump) ? phase.pump : 100;
   const pressure = !isNumber(phase.pump) ? phase.pump.pressure : 0;
@@ -251,47 +252,33 @@ function Phase({ phase, index, onChange, onRemove, pressureAvailable }) {
         </div>
       </div>
 
-      <div className='grid grid-cols-1 gap-4 md:grid-cols-2'>
-        <div className='form-control'>
-          <label htmlFor={`phase-${index}-duration`} className='mb-2 block text-sm font-medium'>
-            Duration
-          </label>
-          <div className='input-group'>
-            <label htmlFor={`phase-${index}-duration`} className='input w-full'>
-              <input
-                id={`phase-${index}-duration`}
-                className='grow'
-                type='number'
-                min='1'
-                value={phase.duration}
-                onChange={e => onFieldChange('duration', e.target.value)}
-                aria-label='Duration in seconds'
-              />
-              <span aria-label='seconds'>s</span>
+      {index === 0 && (
+        <div className='grid grid-cols-1 gap-4 md:grid-cols-2'>
+          <div className='form-control'>
+            <label htmlFor='temperature' className='mb-2 block text-sm font-medium'>
+              Temperature
             </label>
+            <div className='input-group'>
+              <label htmlFor='temperature' className='input w-full'>
+                <input
+                  id='temperature'
+                  name='temperature'
+                  type='number'
+                  className='grow'
+                  value={temperature}
+                  onChange={e => onTemperatureChange(e.target.value)}
+                  aria-label='Temperature in degrees Celsius'
+                  min='0'
+                  max='150'
+                  step='0.1'
+                />
+                <span aria-label='degrees Celsius'>°C</span>
+              </label>
+            </div>
+            <p className='mt-1 text-xs opacity-70'>Phase 1: the machine also heats to this before the shot starts.</p>
           </div>
         </div>
-        <div className='form-control'>
-          <label htmlFor={`phase-${index}-target`} className='mb-2 block text-sm font-medium'>
-            Volumetric Target
-          </label>
-          <div className='input-group'>
-            <label htmlFor={`phase-${index}-target`} className='input w-full'>
-              <input
-                id={`phase-${index}-target`}
-                className='grow'
-                type='number'
-                value={targetWeight}
-                onChange={e => onVolumetricTargetChange(parseFloat(e.target.value))}
-                aria-label='Target weight in grams'
-                min='0'
-                step='0.1'
-              />
-              <span aria-label='grams'>g</span>
-            </label>
-          </div>
-        </div>
-      </div>
+      )}
 
       <div className='form-control'>
         <fieldset>
@@ -396,7 +383,8 @@ function Phase({ phase, index, onChange, onRemove, pressureAvailable }) {
                 min={0}
                 max={100}
                 value={pumpPower}
-                onChange={e => onFieldChange('pump', parseFloat(e.target.value))}
+                onChange={onNumber(v => onFieldChange('pump', v))}
+                onBlur={restoreNumber(pumpPower)}
                 aria-label='Pump power as percentage'
               />
               <span aria-label='percent'>%</span>
@@ -418,10 +406,9 @@ function Phase({ phase, index, onChange, onRemove, pressureAvailable }) {
                   className='grow'
                   type='number'
                   step='0.01'
-                  value={pressure}
-                  onChange={e =>
-                    onFieldChange('pump', { ...phase.pump, pressure: parseFloat(e.target.value) })
-                  }
+                  value={String(shown(pressure))}
+                  onChange={onNumber(v => onFieldChange('pump', { ...phase.pump, pressure: v }))}
+                  onBlur={restoreNumber(pressure)}
                   aria-label='Pressure in bar'
                   min='0'
                 />
@@ -440,10 +427,9 @@ function Phase({ phase, index, onChange, onRemove, pressureAvailable }) {
                   className='grow'
                   type='number'
                   step='0.01'
-                  value={flow}
-                  onChange={e =>
-                    onFieldChange('pump', { ...phase.pump, flow: parseFloat(e.target.value) })
-                  }
+                  value={String(shown(flow))}
+                  onChange={onNumber(v => onFieldChange('pump', { ...phase.pump, flow: v }))}
+                  onBlur={restoreNumber(flow)}
                   aria-label='Flow rate in grams per second'
                   min='0'
                 />
@@ -453,6 +439,73 @@ function Phase({ phase, index, onChange, onRemove, pressureAvailable }) {
           </div>
         </div>
       )}
+      {/* #223 Stop by (owner 2026-11-20), as in the Advanced editor: the seconds and the weight under it */}
+      <div className='space-y-4'>
+        <h3 className='text-lg font-medium'>Stop when</h3>
+        <div className='form-control'>
+          <label className='mb-2 block text-sm font-medium'>Stop by</label>
+          <div className='join' role='group' aria-label='Stop by'>
+            {STOP_CHOICES.map(([v, l]) => (
+              <button
+                key={v}
+                type='button'
+                className={`join-item btn btn-sm ${by === v ? 'btn-primary' : 'btn-outline'}`}
+                aria-pressed={by === v}
+                onClick={() => pickStop(v)}
+              >
+                {l}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className='grid grid-cols-1 gap-4 md:grid-cols-2'>
+          <div className='form-control'>
+            <label htmlFor={`phase-${index}-duration`} className='mb-2 block text-sm font-medium'>
+              {by === 'weight' ? 'Safety limit' : by === 'first' ? 'Or stop at' : 'Stop at'}
+            </label>
+            <div className='input-group'>
+              <label htmlFor={`phase-${index}-duration`} className='input w-full'>
+                <input
+                  id={`phase-${index}-duration`}
+                  className='grow'
+                  type='number'
+                  min='0.1'
+                  step='any'
+                  required
+                  value={phase.duration}
+                  onChange={e => onFieldChange('duration', e.target.value)}
+                  aria-label='Duration in seconds'
+                />
+                <span aria-label='seconds'>s</span>
+              </label>
+            </div>
+          </div>
+          {by !== 'time' && (
+            <div className='form-control'>
+              <label htmlFor={`phase-${index}-target`} className='mb-2 block text-sm font-medium'>
+                Weight reached
+              </label>
+              <div className='input-group'>
+                <label htmlFor={`phase-${index}-target`} className='input w-full'>
+                  <input
+                    id={`phase-${index}-target`}
+                    className='grow'
+                    type='number'
+                    value={shown(targetWeight)}
+                    onChange={onNumber(v => onVolumetricTargetChange(v))}
+                    onBlur={restoreNumber(targetWeight)}
+                    aria-label='Target weight in grams'
+                    min='0'
+                    step='0.1'
+                  />
+                  <span aria-label='grams'>g</span>
+                </label>
+              </div>
+            </div>
+          )}
+        </div>
+        <div className='alert alert-info text-sm font-semibold'>{stopSentence(phase, 'standard')}</div>
+      </div>
     </div>
   );
 }

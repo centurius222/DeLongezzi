@@ -87,9 +87,21 @@ class Settings {
     int importAll(JsonObjectConst in);
 
     // Getters and setters
-    int getTargetSteamTemp() const { return targetSteamTemp.get(); }
-    int getTargetWaterTemp() const { return targetWaterTemp.get(); }
-    int getTargetManualTemp() const { return targetManualTemp.get(); }
+    // #228: never above STEAM_TEMP_MAX, also for a value from an old backup
+    int getTargetSteamTemp() const {
+        const int t = targetSteamTemp.get();
+        return t > STEAM_TEMP_MAX ? STEAM_TEMP_MAX : t;
+    }
+    // #229: never above WATER_TEMP_MAX, also for a value from an old backup
+    int getTargetWaterTemp() const {
+        const int t = targetWaterTemp.get();
+        return t > WATER_TEMP_MAX ? WATER_TEMP_MAX : t;
+    }
+    // 985: never above MANUAL_TEMP_MAX, also for a value from an old backup
+    int getTargetManualTemp() const {
+        const int t = targetManualTemp.get();
+        return t > MANUAL_TEMP_MAX ? MANUAL_TEMP_MAX : t;
+    }
     float getTargetManualWeight() const { return targetManualWeight.get(); }
     float getTargetManualPressure() const { return targetManualPressure.get(); }
     String getBrewNumColor() const { return brewNumColor.get(); }
@@ -103,6 +115,8 @@ class Settings {
     String getBrewVideo() const { return brewVideo.get(); }
     String getBrewVideoMode() const { return brewVideoMode.get(); }
     bool isKeepTheme() const { return keepTheme.get(); }
+    bool isRandomTheme() const { return randomTheme.get(); } // Random daily (PLAN_979.md #170)
+    bool isPlainPage() const { return plainPage.get(); }     // Old style dashboard (2026-11-26)
     int getBrewNumOpacity() const { return brewNumOpacity.get(); }
     int getBrewNumSize() const { return brewNumSize.get(); }
     int getChartTimer() const { return chartTimer.get(); }
@@ -112,14 +126,23 @@ class Settings {
     int getShotHistoryLimit() const { return shotHistoryLimit.get(); }
     // Manual-mode runs saved to Shot History too (off by default).
     bool isSaveManualShots() const { return saveManualShots.get(); }
+    // The splash when a page opens (Settings > General), for every browser (on by default).
+    bool isShowSplash() const { return showSplash.get(); }
     // Heater shuts down when full power doesn't raise the reading (on by default).
     bool isHeatUpCheck() const { return heatUpCheck.get(); }
+    // Emergency shutdown temperature (#228): heater and pump off above it, SHUTDOWN_TEMP_MIN..MAX
+    int getShutdownTemp() const {
+        const int t = shutdownTemp.get();
+        return t < SHUTDOWN_TEMP_MIN ? SHUTDOWN_TEMP_MIN : t > SHUTDOWN_TEMP_MAX ? SHUTDOWN_TEMP_MAX : t;
+    }
     // Settings > Bluetooth "Bluetooth standby between shots" (off by default, 2026-10-19).
     bool isBtStandby() const { return btStandby.get(); }
     // Shot Notes' grinder dropdown opens on this one ("Brand|Model"), on every device.
     String getLastGrinder() const { return lastGrinder.get(); }
     // Shot Notes' basket pop-up opens on this one ("Brand|mm|g|pressurized").
     String getLastBasket() const { return lastBasket.get(); }
+    // Shot Notes' Dose In dial opens on the last dose set there ("18.0"; "" = none yet).
+    String getLastDoseIn() const { return lastDoseIn.get(); }
     int getTemperatureOffset() const { return temperatureOffset.get(); }
     float getPressureScaling() const { return pressureScaling.get(); }
     int getPressureSensorMode() const { return pressureSensorMode.get(); }
@@ -239,6 +262,8 @@ class Settings {
     void setBrewVideo(const String &id);
     void setBrewVideoMode(const String &mode);
     void setKeepTheme(bool keep);
+    void setRandomTheme(bool random);
+    void setPlainPage(bool on);
     void setBrewNumOpacity(int brew_num_opacity);
     void setBrewNumSize(int brew_num_size);
     void setChartTimer(int chart_timer);
@@ -280,10 +305,13 @@ class Settings {
     void setHomeAssistantTopic(const String &homeAssistantTopic);
     void setMomentaryButtons(bool momentary_buttons);
     void setSaveManualShots(bool save);
+    void setShowSplash(bool on);
     void setHeatUpCheck(bool on);
+    void setShutdownTemp(int temp);
     void setBtStandby(bool on);
     void setLastGrinder(const String &grinder);
     void setLastBasket(const String &basket);
+    void setLastDoseIn(const String &dose);
     void setTimezone(String timezone);
     void setClockFormat(bool format_24h);
     void setSelectedProfile(String selected_profile);
@@ -331,9 +359,9 @@ class Settings {
     std::mutex saveMutex; // one writer at a time: the 5 s flush and a page's Save (doSave)
     PropertyRegistry registry; // must precede the properties, they register themselves here
 
-    Property<String> selectedProfile{registry, "sp", ""};
+    Property<String> selectedProfile{registry, "sp", "8a0GM4APc9"}; // v2.3.0 (the owner): the machine's own setting
     Property<String> startupProfile{registry, "sup", ""}; // Empty = last used profile, otherwise profile ID
-    Property<int> targetSteamTemp{registry, "ts", 145};
+    Property<int> targetSteamTemp{registry, "ts", 130}; // 130 since 973 (was 145)
     Property<int> targetWaterTemp{registry, "tw", 80};
     // Manual mode keeps its own temperature rather than borrowing the selected
     // profile's, so switching profiles never moves the manual target.
@@ -353,30 +381,37 @@ class Settings {
     Property<int> brewNumSize{registry, "bns", 100}; // percent, 50-160 (opacity 0 hides them)
     // The shot timer, big, in the middle of the chart too (user 2026-09-30): on (1) / off (0),
     // its opacity 0-100 and size in percent 40-200.
-    Property<int> chartTimer{registry, "ctn", 0};
-    Property<int> chartTimerOpacity{registry, "cto", 35};
-    Property<int> chartTimerSize{registry, "cts", 100};
+    Property<int> chartTimer{registry, "ctn", 1}; // on since 973
+    Property<int> chartTimerOpacity{registry, "cto", 75}; // 973 (was 35); 75 since v2.3.0 (the owner)
+    Property<int> chartTimerSize{registry, "cts", 40}; // 973 (was 100)
     Property<int> shotHistoryLimit{registry, "shl", 50};
     Property<bool> saveManualShots{registry, "sms", false};
+    Property<bool> showSplash{registry, "spl", true};
     Property<bool> heatUpCheck{registry, "huc", true};
+    Property<int> shutdownTemp{registry, "sdt", SHUTDOWN_TEMP_DEFAULT}; // #228
     Property<bool> btStandby{registry, "btsb", false};
-    Property<String> lastGrinder{registry, "lgr", ""};
-    Property<String> lastBasket{registry, "lbk", ""};
+    Property<String> lastGrinder{registry, "lgr", "Baratza|Encore"}; // v2.3.0 (the owner): the machine's own setting
+    Property<String> lastBasket{registry, "lbk", "VST|58|18|0"}; // v2.3.0 (the owner): the machine's own setting
+    Property<String> lastDoseIn{registry, "ldi", "18.0"}; // v2.3.0 (the owner): the machine's own setting
     // Custom web theme (Settings > Theme > Custom), "#rrggbb" used exactly as
     // picked. Defaults match the Dark theme: page, accent, text.
-    Property<String> themeBg{registry, "tbg", "#0a1120"};
-    Property<String> themeAccent{registry, "tac", "#3abdf7"};
-    Property<String> themeText{registry, "ttx", "#c9cbd0"};
+    Property<String> themeBg{registry, "tbg", "#180d21"}; // v2.3.0 (the owner): the machine's own setting
+    Property<String> themeAccent{registry, "tac", "#3bf73e"}; // v2.3.0 (the owner): the machine's own setting
+    Property<String> themeText{registry, "ttx", "#7b859d"}; // v2.3.0 (the owner): the machine's own setting
     // Web theme every device follows (system, light, dark, coffee, nord, custom);
     // empty = not chosen yet, each browser keeps its own.
-    Property<String> webTheme{registry, "wth", ""};
+    Property<String> webTheme{registry, "wth", "nord"}; // v2.3.0 (the owner): the machine's own setting
     // Holiday decorations on the web page: "auto" (on their dates), "off", or one
     // holiday kept on (e.g. "christmas"); the page knows the dates and pictures.
-    Property<String> holidayMode{registry, "hol", "auto"};
-    Property<String> brewVideo{registry, "bvi", ""};
+    Property<String> holidayMode{registry, "hol", DEFAULT_THEME}; // a new machine starts on "Neo" (PLAN_979.md #169; was "auto")
+    Property<String> brewVideo{registry, "bvi", "vvwceohaenr"}; // v2.3.0 (the owner): the machine's own setting
     Property<String> brewVideoMode{registry, "bvm", "fixed"};
     // "Don't change theme on holidays": the picked theme stays even on a dated theme's day
-    Property<bool> keepTheme{registry, "hkeep", false};
+    Property<bool> keepTheme{registry, "hkeep", true}; // v2.3.0 (the owner): the machine's own setting
+    Property<bool> randomTheme{registry, "hrand", false}; // Random daily: off
+    // "Old style dashboard" (Settings > Web Settings, the owner 2026-11-26): ON = the classic page, no
+    // picture theme at all; OFF = the picture themes as they were (holidayMode etc. stay as they are)
+    Property<bool> plainPage{registry, "hplain", false};
     Property<int> temperatureOffset{registry, "to", DEFAULT_TEMPERATURE_OFFSET};
     Property<float> pressureScaling{registry, "ps", DEFAULT_PRESSURE_SCALING};
     Property<int> pressureSensorMode{registry, "psm2", 0};
@@ -384,7 +419,7 @@ class Settings {
     Property<int> waterLevelFull{registry, "wlf", 0};
     Property<double> targetGrindVolume{registry, "tgv", 18.0};
     Property<int> targetGrindDuration{registry, "tgd", 25000};
-    Property<double> brewDelay{registry, "del_br", 800.0};
+    Property<double> brewDelay{registry, "del_br", 1600.0}; // v2.3.0 (the owner): the machine's own setting
     Property<double> grindDelay{registry, "del_gd", 1000.0};
     Property<bool> delayAdjust{registry, "del_ad", true};
     Property<int> startupMode{registry, "sm", MODE_STANDBY};
@@ -418,7 +453,7 @@ class Settings {
     Property<String> timezone{registry, "tz", DEFAULT_TIMEZONE};
     Property<bool> clock24hFormat{registry, "clk_24h", true};
     Property<String> otaChannel{registry, "oc", DEFAULT_OTA_CHANNEL};
-    Property<std::vector<String>> favoritedProfiles{registry, "fp", {}};
+    Property<std::vector<String>> favoritedProfiles{registry, "fp", {"zm4XvjRkJ9", "t58gniNV6O", "vh9whD6wtj", "8a0GM4APc9", "soup-pro-beta", "9-bar-automatic-pro-v3"}}; // v2.3.0 (the owner): the machine's own setting
     Property<std::vector<String>> profileOrder{registry, "po", {}}; // persisted profile ordering
     Property<float> steamPumpPercentage{registry, "spp", DEFAULT_STEAM_PUMP_PERCENTAGE};
     Property<float> steamPumpCutoff{registry, "spc", DEFAULT_STEAM_PUMP_CUTOFF};
@@ -436,7 +471,7 @@ class Settings {
     int sunriseG = 250;
     int sunriseB = 150;
     int sunriseW = 255;
-    Property<String> sunriseIdle{registry, "sr_i", "#00FFFF"};
+    Property<String> sunriseIdle{registry, "sr_i", "#D6F2FF"}; // v2.3.0 (the owner): the machine's own setting
     Property<String> sunriseActive{registry, "sr_a", "#0000FF"};
     Property<String> sunriseFinished{registry, "sr_f", "#00FF00"};
     Property<String> sunriseError{registry, "sr_e", "#FF0000"};

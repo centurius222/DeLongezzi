@@ -9,6 +9,12 @@ let lastKnownPhase = null;
 let brewStartTime = null;
 let lastProcessState = null;
 let initialPhaseName = null; // Store the first phase name
+// A new brew: it just became active, or its time went back (a restart). Its start is now less the
+// time it already ran, set once (REVIEW_980.md R6-7: for the first 2 s every status set it to
+// "now", so the start line came ~2 s late and a short first step lost its marker).
+let wasBrewActive = false;
+let lastElapsed = 0;
+let lastPhaseKey = null; // the step's index from the machine (R6-10), else its name
 
 // Function to clear phase transitions (can be called from outside)
 export const clearPhaseTransitions = () => {
@@ -17,6 +23,9 @@ export const clearPhaseTransitions = () => {
   brewStartTime = null;
   lastProcessState = null;
   initialPhaseName = null;
+  wasBrewActive = false;
+  lastElapsed = 0;
+  lastPhaseKey = null;
 };
 
 function getChartData(data) {
@@ -92,16 +101,17 @@ function getChartData(data) {
     ? `${currentProcess.s}_${currentProcess.a}_${currentProcess.e || 0}`
     : null;
 
-  // Detect brew start/restart - check if we transitioned to active or if process restarted
-  if (isBrewActive && (!brewStartTime || processState !== lastProcessState)) {
-    // If elapsed time is very small (< 2 seconds), this is likely a new brew
-    if (!currentProcess.e || currentProcess.e < 2000) {
-      brewStartTime = new Date();
-      phaseTransitions = [];
-      lastKnownPhase = null;
-      initialPhaseName = currentProcess.l; // Capture the initial phase name
-    }
+  // Detect brew start/restart: it just became active, or its time went back
+  const elapsed = currentProcess?.e || 0;
+  if (isBrewActive && (!wasBrewActive || !brewStartTime || elapsed < lastElapsed)) {
+    brewStartTime = new Date(Date.now() - elapsed);
+    phaseTransitions = [];
+    lastKnownPhase = null;
+    lastPhaseKey = null;
+    initialPhaseName = currentProcess.l; // Capture the initial phase name
   }
+  wasBrewActive = !!isBrewActive;
+  lastElapsed = elapsed;
 
   // Detect brew end - process stopped being active
   if (!isBrewActive && brewStartTime) {
@@ -114,18 +124,17 @@ function getChartData(data) {
     const currentPhase = currentProcess.l;
     const currentPhaseType = currentProcess.s;
 
-    // Only add transition if phase name actually changed and we're not on the first phase
-    if (lastKnownPhase !== null && lastKnownPhase !== currentPhase) {
-      // Check if we already have this transition (avoid duplicates)
-      const existingTransition = phaseTransitions.find(t => t.phaseName === currentPhase);
-      if (!existingTransition) {
-        phaseTransitions.push({
-          timestamp: new Date(),
-          phaseName: currentPhase,
-          phaseType: currentPhaseType,
-        });
-      }
+    // Every change of step gets its marker, a step repeating an earlier name too (R6-7: they were
+    // de-duplicated by name); by the step's index when the machine sends it (R6-10)
+    const phaseKey = typeof currentProcess.pi === 'number' ? currentProcess.pi : currentPhase;
+    if (lastPhaseKey !== null && lastPhaseKey !== phaseKey) {
+      phaseTransitions.push({
+        timestamp: new Date(),
+        phaseName: currentPhase,
+        phaseType: currentPhaseType,
+      });
     }
+    lastPhaseKey = phaseKey;
     lastKnownPhase = currentPhase;
   }
 
@@ -411,10 +420,22 @@ function getChartData(data) {
 
 // className: the full-screen MANUAL page (ManualScreen.jsx) sizes the chart
 // from its card instead of the dashboard's minimum heights.
+// legend, legendSize: Template V2's panel (components/panel/PanelChart.jsx) has no legend on its
+// small chart and a larger one on its enlarged chart (the owner, 2026-11-02); every other chart
+// keeps its legend as it is.
 export function OverviewChart({
   className = 'h-full min-h-[200px] w-full flex-1 lg:min-h-[350px] landscape:max-lg:min-h-0',
+  legend = true,
+  legendSize = null,
 }) {
   const chartData = getChartData(machine.value.history);
+  const shown = chartData.options.plugins.legend;
+  if (!legend) shown.display = false;
+  else if (legendSize) {
+    shown.labels.font = { ...shown.labels.font, size: legendSize };
+    shown.labels.pointStyleWidth = Math.round(legendSize * 1.6);
+    shown.labels.padding = Math.round(legendSize * 0.6);
+  }
 
   return <ChartComponent className={className} chartClassName='h-full w-full' data={chartData} />;
 }

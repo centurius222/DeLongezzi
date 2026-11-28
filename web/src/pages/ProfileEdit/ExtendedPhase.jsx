@@ -1,11 +1,21 @@
 import { ExtendedPhaseTarget, TargetTypes } from './ExtendedPhaseTarget.jsx';
 import { isNumber } from 'chart.js/helpers';
-import { useCallback } from 'preact/hooks';
+import { useCallback, useRef } from 'preact/hooks';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { faPlus } from '@fortawesome/free-solid-svg-icons/faPlus';
 import { Tooltip } from '../../components/Tooltip.jsx';
+import { onNumber, restoreNumber } from './numberField.js';
+import { SAFETY_DEFAULT, STOP_CHOICES, shown, stopByOf, stopSentence } from '../../utils/stopBy.js';
 
-export function ExtendedPhase({ phase, index, onChange, onRemove, pressureAvailable }) {
+export function ExtendedPhase({
+  phase,
+  index,
+  onChange,
+  onRemove,
+  pressureAvailable,
+  profileTemperature,
+  profileType = 'pro',
+}) {
   const onFieldChange = (field, value) => {
     onChange({
       ...phase,
@@ -14,11 +24,8 @@ export function ExtendedPhase({ phase, index, onChange, onRemove, pressureAvaila
   };
 
   const onTargetChange = (index, value) => {
-    const newPhase = {
-      ...phase,
-    };
-    newPhase.targets[index] = value;
-    onChange(newPhase);
+    // a new array, not a write into the shared one (#223, review B15)
+    onChange({ ...phase, targets: (phase.targets || []).map((t, i) => (i === index ? value : t)) });
   };
 
   const onTargetRemove = index => {
@@ -49,9 +56,37 @@ export function ExtendedPhase({ phase, index, onChange, onRemove, pressureAvaila
   let mode = isNumber(phase.pump) ? (phase.pump === 0 ? 'off' : 'power') : phase.pump.target;
   if (mode === 'pressure' && phase.pump.pressure === -1) mode = 'hold-pressure';
   if (mode === 'flow' && phase.pump.flow === -1) mode = 'hold-flow';
+  // the weight is not in "+" (#223): Stop by sets it
   const availableTargetTypes = TargetTypes.filter(
-    t => !targets.find(t2 => t2.type === t.type && t2.operator === t.operator),
+    t => t.type !== 'volumetric' && !targets.find(t2 => t2.type === t.type && t2.operator === t.operator),
   );
+
+  // #223 Stop by (owner 2026-11-20). Kept per phase index (review B10): the time a phase had before Weight comes back
+  // when it is switched away, and its weight comes back after Time, within this edit.
+  const kept = useRef({});
+  const by = stopByOf(phase, profileType);
+  const weightIdx = targets.findIndex(t => t.type === 'volumetric');
+  const pickStop = to => {
+    if (to === by) return;
+    const k = (kept.current[index] = kept.current[index] || {});
+    const next = { ...phase, stopBy: to };
+    if (to === 'weight') {
+      k.time = phase.duration;
+      if (!(Number(phase.duration) >= SAFETY_DEFAULT)) next.duration = SAFETY_DEFAULT;
+      // a ramp with no time of its own runs over the phase's time: it keeps the old time, not the safety limit (B17)
+      const tr = phase.transition;
+      if (tr && tr.type !== 'instant' && !(Number(tr.duration) > 0) && Number(phase.duration) > 0)
+        next.transition = { ...tr, duration: Number(phase.duration) };
+    } else if (by === 'weight' && k.time !== undefined) {
+      next.duration = k.time;
+    }
+    if (to === 'time') {
+      if (weightIdx >= 0) k.weight = targets[weightIdx].value;
+    } else if (weightIdx < 0) {
+      next.targets = [...targets, { type: 'volumetric', operator: 'gte', value: k.weight || 36 }];
+    }
+    onChange(next);
+  };
 
   return (
     <div
@@ -94,27 +129,8 @@ export function ExtendedPhase({ phase, index, onChange, onRemove, pressureAvaila
 
       <div className='grid grid-cols-1 gap-4 md:grid-cols-2'>
         <div className='form-control'>
-          <label htmlFor={`phase-${index}-duration`} className='mb-2 block text-sm font-medium'>
-            Duration
-          </label>
-          <div className='input-group'>
-            <label htmlFor={`phase-${index}-duration`} className='input w-full'>
-              <input
-                id={`phase-${index}-duration`}
-                className='grow'
-                type='number'
-                min='1'
-                value={phase.duration}
-                onChange={e => onFieldChange('duration', e.target.value)}
-                aria-label='Duration in seconds'
-              />
-              <span aria-label='seconds'>s</span>
-            </label>
-          </div>
-        </div>
-        <div className='form-control'>
           <label htmlFor={`phase-${index}-temperature`} className='mb-2 block text-sm font-medium'>
-            Temperature (0 = Default)
+            Temperature
           </label>
           <div className='input-group'>
             <label htmlFor={`phase-${index}-temperature`} className='input w-full'>
@@ -122,8 +138,9 @@ export function ExtendedPhase({ phase, index, onChange, onRemove, pressureAvaila
                 id={`phase-${index}-target`}
                 className='grow'
                 type='number'
-                value={`${phase.temperature || 0}`}
-                onChange={e => onFieldChange('temperature', parseFloat(e.target.value))}
+                value={`${shown(Number(phase.temperature) > 0 ? phase.temperature : (profileTemperature ?? 0))}`}
+                onChange={onNumber(v => onFieldChange('temperature', v))}
+                onBlur={restoreNumber(Number(phase.temperature) > 0 ? phase.temperature : (profileTemperature ?? 0))}
                 aria-label='Target temperature'
                 min='0'
                 step='0.1'
@@ -131,6 +148,7 @@ export function ExtendedPhase({ phase, index, onChange, onRemove, pressureAvaila
               <span aria-label='celsius'>°C</span>
             </label>
           </div>
+          {index === 0 && <p className='mt-1 text-xs opacity-70'>Phase 1: the machine also heats to this before the shot starts.</p>}
         </div>
       </div>
 
@@ -272,8 +290,9 @@ export function ExtendedPhase({ phase, index, onChange, onRemove, pressureAvaila
                 step='1'
                 min={0}
                 max={100}
-                value={pumpPower.toString()}
-                onChange={e => onFieldChange('pump', parseFloat(e.target.value))}
+                value={String(shown(pumpPower))}
+                onChange={onNumber(v => onFieldChange('pump', v))}
+                onBlur={restoreNumber(pumpPower)}
                 aria-label='Pump power as percentage'
               />
               <span aria-label='percent'>%</span>
@@ -300,11 +319,10 @@ export function ExtendedPhase({ phase, index, onChange, onRemove, pressureAvaila
                     className='grow'
                     type='number'
                     step='0.01'
-                    min={mode === 'pressure' ? '0.1' : '0'}
-                    value={pressure.toString()}
-                    onChange={e =>
-                      onFieldChange('pump', { ...phase.pump, pressure: parseFloat(e.target.value) })
-                    }
+                    min='0'
+                    value={String(shown(pressure))}
+                    onChange={onNumber(v => onFieldChange('pump', { ...phase.pump, pressure: v }))}
+                    onBlur={restoreNumber(pressure)}
                     aria-label='Pressure in bar'
                   />
                   <span aria-label='bar'>bar</span>
@@ -325,10 +343,9 @@ export function ExtendedPhase({ phase, index, onChange, onRemove, pressureAvaila
                     className='grow'
                     type='number'
                     step='0.01'
-                    value={flow.toString()}
-                    onChange={e =>
-                      onFieldChange('pump', { ...phase.pump, flow: parseFloat(e.target.value) })
-                    }
+                    value={String(shown(flow))}
+                    onChange={onNumber(v => onFieldChange('pump', { ...phase.pump, flow: v }))}
+                    onBlur={restoreNumber(flow)}
                     aria-label='Flow rate in grams per second'
                     min={mode === 'flow' ? '0.1' : '0'}
                   />
@@ -421,13 +438,9 @@ export function ExtendedPhase({ phase, index, onChange, onRemove, pressureAvaila
                   id={`phase-${index}-transition-duration`}
                   className='grow'
                   type='number'
-                  value={phase.transition?.duration || 0}
-                  onChange={e =>
-                    onFieldChange('transition', {
-                      ...phase.transition,
-                      duration: parseFloat(e.target.value),
-                    })
-                  }
+                  value={shown(phase.transition?.duration || 0)}
+                  onChange={onNumber(v => onFieldChange('transition', { ...phase.transition, duration: v }))}
+                  onBlur={restoreNumber(phase.transition?.duration || 0)}
                   aria-label='Transition duration in seconds'
                   min='0'
                   step='0.1'
@@ -509,22 +522,71 @@ export function ExtendedPhase({ phase, index, onChange, onRemove, pressureAvaila
           </ul>
         </div>
       </div>
-      {targets.map((target, idx) => (
-        <>
-          {idx !== 0 && (
+      {/* #223 Stop by (owner 2026-11-20): the seconds and the weight under it, the extra stops, and one sentence */}
+      <div className='form-control'>
+        <label className='mb-2 block text-sm font-medium'>Stop by</label>
+        <div className='join' role='group' aria-label='Stop by'>
+          {STOP_CHOICES.map(([v, l]) => (
+            <button
+              key={v}
+              type='button'
+              className={`join-item btn btn-sm ${by === v ? 'btn-primary' : 'btn-outline'}`}
+              aria-pressed={by === v}
+              onClick={() => pickStop(v)}
+            >
+              {l}
+            </button>
+          ))}
+        </div>
+      </div>
+      <div className='grid grid-cols-1 gap-4 md:grid-cols-2'>
+        <div className='form-control'>
+          <label htmlFor={`phase-${index}-duration`} className='mb-2 block text-sm font-medium'>
+            {by === 'weight' ? 'Safety limit' : by === 'first' ? 'Or stop at' : 'Stop at'}
+          </label>
+          <div className='input-group'>
+            <label htmlFor={`phase-${index}-duration`} className='input w-full'>
+              <input
+                id={`phase-${index}-duration`}
+                className='grow'
+                type='number'
+                min='0.1'
+                step='any'
+                required
+                value={phase.duration}
+                onChange={e => onFieldChange('duration', e.target.value)}
+                aria-label='Duration in seconds'
+              />
+              <span aria-label='seconds'>s</span>
+            </label>
+          </div>
+        </div>
+      </div>
+      {by !== 'time' && weightIdx >= 0 && (
+        <ExtendedPhaseTarget
+          onChange={value => onTargetChange(weightIdx, value)}
+          onRemove={() => pickStop('time')}
+          target={targets[weightIdx]}
+          index={weightIdx}
+        />
+      )}
+      {targets.map((target, idx) =>
+        target.type === 'volumetric' ? null : (
+          <>
             <div key={`sep-${idx}`} className='divider'>
               OR
             </div>
-          )}
-          <ExtendedPhaseTarget
-            onChange={value => onTargetChange(idx, value)}
-            onRemove={() => onTargetRemove(idx)}
-            key={`target-${idx}`}
-            target={target}
-            index={idx}
-          />
-        </>
-      ))}
+            <ExtendedPhaseTarget
+              onChange={value => onTargetChange(idx, value)}
+              onRemove={() => onTargetRemove(idx)}
+              key={`target-${idx}`}
+              target={target}
+              index={idx}
+            />
+          </>
+        ),
+      )}
+      <div className='alert alert-info text-sm font-semibold'>{stopSentence(phase, profileType)}</div>
     </div>
   );
 }

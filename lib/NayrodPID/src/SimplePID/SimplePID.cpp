@@ -18,7 +18,9 @@ bool SimplePID::update() {
     }
     uint32_t now = millis();
     uint32_t timeChange = (now - lastTime);
-    if (timeChange < ctrl_freq_sampling * 1000) {
+    // the period of the control frequency (REVIEW_980.md R2-9: was frequency * 1000, which is only
+    // the period at 1 Hz; everything else here takes ctrl_freq_sampling as Hz)
+    if (timeChange < 1000.0f / ctrl_freq_sampling) {
         return false;
     }
     lastTime = now;
@@ -59,7 +61,10 @@ bool SimplePID::update() {
     feedback_integralState += error * deltaTime;
     float Iout = gainKi * feedback_integralState;
 
-    float derivative = (error - prevError) / deltaTime;
+    // D from the temperature only (#224): the same as before while the target holds, but a target
+    // change (+/-, a phase, a mode) no longer counts as a fast change. From the error it made the
+    // heater jump to 98% at 111 C with the target at 99 (the owner's + presses, 2026-11-20).
+    float derivative = (prevInput - *sensorOutput) / deltaTime;
     float Dout = gainKd * derivative;
 
     // Calculate the output before antiwindup clamping
@@ -83,7 +88,7 @@ bool SimplePID::update() {
 
     // Serial.printf("Pout: %.2f, Iout: %.2f, Dout: %.2f, FFOut: %.2f, OutputPID: %.2f, SumPID: %.2f\n", Pout, Iout, Dout, FFOut,
     // sumPIDsat, sumPID); Update previous values for next iteration
-    prevError = error;
+    prevInput = *sensorOutput;
     prevOutput = sumPIDsat;
 
     *controlerOutput = sumPIDsat;
@@ -119,7 +124,7 @@ void SimplePID::initSetPointFilter(float initialValue) {
 
 void SimplePID::resetFeedbackController() {
     feedback_integralState = 0.0f; // Reset the integral state
-    prevError = 0.0f;              // Reset the previous error for derivative calculation
+    prevInput = sensorOutput != nullptr ? *sensorOutput : 0.0f; // D starts from the temperature now (#224)
     prevOutput = 0.0f;             // Reset the previous output for derivative calculation
 }
 

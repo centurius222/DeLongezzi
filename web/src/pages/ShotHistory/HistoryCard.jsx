@@ -160,11 +160,13 @@ export default function HistoryCard({ shot, onDelete, onLoad, onRenamed }) {
       const own = String(res.profile.description || '').startsWith(`From shot #${shot.id}`);
       return { kind: own ? 'own' : 'other', profile: res.profile };
     } catch {
-      return { kind: 'gone' };
+      // no answer is not "gone" (REVIEW_980.md R5-11: read as gone, Save as profile made a copy)
+      return { kind: 'unknown' };
     }
   };
   const findOwnProfile = async () => {
     const link = await shotProfileLink();
+    if (link.kind === 'unknown') throw new Error('no answer from the machine, try again');
     return link.kind === 'own' ? link.profile : null;
   };
   const saveAsProfile = async (ownName = null) => {
@@ -251,6 +253,7 @@ export default function HistoryCard({ shot, onDelete, onLoad, onRenamed }) {
         setProfileBusy(true);
         const link = await shotProfileLink();
         setProfileBusy(false);
+        if (link.kind === 'unknown') return setProfileMsg('No answer from the machine, try again'); // (R5-11)
         if (link.kind === 'own') saveAsProfile(link.profile.label);
         else if (link.kind === 'gone' && shot.profile) saveAsProfile(shot.profile);
         else startNaming();

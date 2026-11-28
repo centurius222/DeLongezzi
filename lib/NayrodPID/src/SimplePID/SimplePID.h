@@ -78,7 +78,7 @@ class SimplePID {
     bool isDisturbanceFeedForwardActive = false; // Flag to activate disturbance feedforward
 
     float feedback_integralState = 0.0f; // Integral state
-    float prevError = 0.0f;              // Previous error for derivative calculation
+    float prevInput = 0.0f;              // The temperature at the last pass: D comes from its change (#224)
     float prevOutput = 0.0f;             // Previous output for derivative calculation
     Control mode = Control::manual;
     float manualOutput = 0.0f;

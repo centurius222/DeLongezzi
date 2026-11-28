@@ -1,3 +1,5 @@
+#include <esp_random.h> // #209: the effects list version
+#include "esp_rom_crc.h" // the built-in splash picture's tag (serveWebAsset)
 #include <cmath>
 #include <atomic>
 #include <map>
@@ -404,6 +406,8 @@ static constexpr size_t HOLIDAY_FILE_MAX_BYTES = 1024 * 1024;
 static File holidayUpload;
 static String holidayUploadPath;
 static bool holidayUploadFailed = false;
+static size_t holidayUploadRoom = 0; // 1 MB stays free (the Settings meter says so): an upload may only use the free space above it.
+static size_t storageFreeBytes();
 
 // <id>/<file>: lowercase letters, digits, '_', '-', '.' and '/', no "..", and
 // short enough for the file system's 64-character names.
@@ -440,6 +444,10 @@ static const char *holidayContentType(const String &path) {
 static size_t storageBlocks(size_t bytes) { return (bytes + 4095) & ~(size_t)4095; }
 
 // Returns the room it freed (each file rounded up to whole blocks).
+size_t webStoredBytes(size_t bytes); // below: what LittleFS takes for a file of this size
+static void storageMoved(size_t freed, size_t taken); // below: the free figure moved by sizes (#177)
+// Returns what it freed: only files it really removed (REVIEW_980.md R4-2: one still open, a page
+// reading it, was counted too), each as LittleFS stores it (a file up to 512 B takes no block).
 static size_t removeTree(const String &path) {
     File dir = LittleFS.open(path);
     if (!dir) {
@@ -448,8 +456,7 @@ static size_t removeTree(const String &path) {
     if (!dir.isDirectory()) {
         const size_t size = dir.size();
         dir.close();
-        LittleFS.remove(path);
-        return storageBlocks(size);
+        return LittleFS.remove(path) ? webStoredBytes(size) : 0;
     }
     size_t freed = 0;
     for (File f = dir.openNextFile(); f; f = dir.openNextFile()) {
@@ -459,9 +466,8 @@ static size_t removeTree(const String &path) {
         f.close();
         if (isDir) {
             freed += removeTree(child);
-        } else {
-            LittleFS.remove(child);
-            freed += storageBlocks(size);
+        } else if (LittleFS.remove(child)) {
+            freed += webStoredBytes(size);
         }
     }
     dir.close();
@@ -506,6 +512,10 @@ static void serveHolidays(AsyncWebServer &server) {
                 }
                 const String rel = request->hasArg("path") ? request->arg("path") : String();
                 holidayUploadFailed = !isHolidayPath(rel);
+                {
+                    const size_t f = storageFreeBytes();
+                    holidayUploadRoom = f > 1024 * 1024 ? f - 1024 * 1024 : 0;
+                }
                 holidayUploadPath = holidayUploadFailed ? String() : "/hol/" + rel;
                 if (!holidayUploadFailed) {
                     holidayUpload = LittleFS.open(holidayUploadPath + ".tmp", "w", true);
@@ -513,7 +523,8 @@ static void serveHolidays(AsyncWebServer &server) {
                 }
             }
             if (!holidayUploadFailed && len) {
-                holidayUploadFailed = index + len > HOLIDAY_FILE_MAX_BYTES || holidayUpload.write(data, len) != len;
+                holidayUploadFailed = index + len > HOLIDAY_FILE_MAX_BYTES || index + len > holidayUploadRoom ||
+                                      holidayUpload.write(data, len) != len;
             }
             if (final) {
                 if (holidayUpload) {
@@ -541,7 +552,7 @@ static void serveHolidays(AsyncWebServer &server) {
             request->send(400, "application/json", "{\"success\":false}");
             return;
         }
-        removeTree("/hol/" + id);
+        storageMoved(removeTree("/hol/" + id), 0); // the free figure (R4-2: was not moved at all)
         request->send(200, "application/json", "{\"success\":true}");
     });
 }
@@ -569,6 +580,11 @@ static String customUploadName = "page"; // "page" or "thumb"
 enum : uint8_t { CHANGED_SETTINGS = 1, CHANGED_THEMES = 2, CHANGED_VIDEOS = 4, CHANGED_THEME_PICK = 8 };
 static uint8_t changedBits = 0; // set on the web server's task, sent and cleared by the loop
 static void markChanged(uint8_t bits) { __atomic_fetch_or(&changedBits, bits, __ATOMIC_SEQ_CST); }
+// The day (YYYYMMDD, the page's own date) a theme was picked by hand; 0 = none. With Random ON
+// that pick shows instead of the random one until midnight (the owner, 2026-11-26: "my pick should
+// win, then after restart or next day midnight should continue"). In memory only, never saved:
+// a restart forgets it, and Random goes on.
+static uint32_t themePickDay = 0;
 
 // The lists change any moment: never kept by the browser.
 static void sendNoStore(AsyncWebServerRequest *request, const String &json) {
@@ -658,6 +674,8 @@ struct HeavyGate {
 // 4, was 6 (2026-10-18): two devices loading at once ran fast memory down to 1-3 KB at 7 open
 // (928 log: tablet refused, Wi-Fi stalled); each open request holds about 3 KB.
 static constexpr int32_t OPEN_LIMIT = 4; // open web requests, the asking one included
+// the machine's settings, once setup has them (the background worker; the picked theme's picture, 2026-11-23)
+static Settings *bgSettings = nullptr;
 
 // Small pictures kept in PSRAM (2026-10-20, THEME_PICS_950_PLAN.md): theme thumbnails and video
 // stills. From storage each took ~0.2 s to start and counted against the 4-file limit, so Settings
@@ -670,6 +688,7 @@ struct SmallPicture {
     size_t len = 0;
     enum Why : uint8_t { Loaded, NoFile, Empty, TooBig, OverBudget, NoRoom, ReadError } why = Loaded;
     unsigned long triedAt = 0; // millis() of the try (NoRoom / ReadError are tried again after 5 minutes)
+    bool fromUpload = false;   // put by putSmallPicture (an upload's own bytes): the refill keeps it
 };
 using SmallPictureMap =
     std::map<PsramString, SmallPicture, std::less<>, PsramStlAllocator<std::pair<const PsramString, SmallPicture>>>;
@@ -678,6 +697,37 @@ static std::mutex smallPicturesMutex;
 static size_t smallPicturesBytes = 0;                            // under smallPicturesMutex
 static constexpr size_t SMALL_PICTURE_MAX = 64 * 1024;           // per file (thumbnails ~15 KB, stills <= 20 KB)
 static constexpr size_t SMALL_PICTURES_BUDGET = 2 * 1024 * 1024; // all together (about 0.65 MB in 2026-10)
+
+static void dbgMachine(const char *fmt, ...); // the debug log (#164)
+// A theme icon just uploaded straight into the memory copy, with its new tag (#178, the debug log:
+// after a restore every icon's copy was out of date until the background refill, so all went the
+// storage way and 36 got "503 busy (6 open, limit 4)": broken icons for ~25 s).
+static void putSmallPicture(const String &path, const String &tag, const uint8_t *data, size_t len) {
+    if (!data || !len || len > SMALL_PICTURE_MAX)
+        return;
+    auto *raw = static_cast<uint8_t *>(heap_caps_malloc(len, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    if (!raw)
+        return;
+    memcpy(raw, data, len);
+    SmallPicture pic;
+    pic.tag = PsramString(tag.c_str());
+    pic.bytes = std::shared_ptr<uint8_t>(raw, heap_caps_free, PsramStlAllocator<uint8_t>());
+    pic.len = len;
+    pic.why = SmallPicture::Loaded;
+    pic.triedAt = millis();
+    pic.fromUpload = true;
+    {
+        std::lock_guard<std::mutex> lock(smallPicturesMutex);
+        const auto it = smallPictures.find(path.c_str());
+        const size_t old = it != smallPictures.end() ? it->second.len : 0;
+        if (smallPicturesBytes - old + len > SMALL_PICTURES_BUDGET)
+            return; // over the budget: the background refill decides, as before
+        smallPicturesBytes = smallPicturesBytes - old + len;
+        smallPictures[PsramString(path.c_str())] = std::move(pic);
+    }
+    // logged after the lock (REVIEW_980.md #4)
+    dbgMachine("ICON %s into memory at upload (%u B, tag %s)", path.c_str(), (unsigned)len, tag.c_str());
+}
 
 // From the PSRAM copy: no storage, no file, no turn to wait. false: not copied (yet), a newer picture,
 // or fast memory low; the caller then takes the storage path, 4-file limit included.
@@ -710,10 +760,13 @@ static bool sendSmallPicture(AsyncWebServerRequest *request, const String &path,
     return true;
 }
 
-static void sendTaggedFile(AsyncWebServerRequest *request, const String &path, const char *type, const String &tag) {
+static void sendTaggedFile(AsyncWebServerRequest *request, const String &path, const char *type, const String &tag,
+                           bool picked = false) {
+    // how each theme icon is answered (#178; only with the Debug log ON)
+    const bool icon = path.endsWith("/thumb.webp");
     // 304 first (2026-10-20): it needs no file, so it is never "busy"
     if (tag.length() && request->hasHeader("If-None-Match") && request->header("If-None-Match") == tag) {
-        request->send(304);
+        request->send(304); // (icon lines only for problems, #205)
         return;
     }
     // theme thumbnails and video stills from the PSRAM copy, when there is one for this tag
@@ -722,7 +775,12 @@ static void sendTaggedFile(AsyncWebServerRequest *request, const String &path, c
     // Busy: every open request holds about 3 KB of fast memory while it waits, and 11 at once
     // starved Wi-Fi (build 901 proof, 2026-10-16). Pictures and videos are turned away at once
     // and the page asks again in 1 s.
-    if (dlzlog_activeRequests > OPEN_LIMIT) {
+    // picked: the machine's chosen theme's own picture, the one the page waits for: 2 more open requests allowed
+    // (2026-11-23: refused as busy while the page's code files were coming, it came seconds later)
+    if (dlzlog_activeRequests > OPEN_LIMIT + (picked ? 2 : 0)) {
+        if (icon)
+            dbgMachine("ICON %s: 503 busy (%d requests open, limit %d)", path.c_str(), (int)dlzlog_activeRequests,
+                       (int)OPEN_LIMIT);
         AsyncWebServerResponse *busy = request->beginResponse(503);
         busy->addHeader("Retry-After", "1");
         busy->addHeader("Cache-Control", "no-store");
@@ -731,6 +789,8 @@ static void sendTaggedFile(AsyncWebServerRequest *request, const String &path, c
     }
     File f = LittleFS.open(path, "r"); // one open, also the "is it there" check
     if (!f || f.isDirectory()) {
+        if (icon)
+            dbgMachine("ICON %s: 404 not there", path.c_str());
         request->send(404);
         return;
     }
@@ -743,17 +803,31 @@ static void sendTaggedFile(AsyncWebServerRequest *request, const String &path, c
     struct HeavyFile {
         File f;
         HeavyGate gate;
-        ~HeavyFile() { f.close(); }
+        String icon; // a theme icon: logged when done (#178)
+        unsigned long start = 0;
+        size_t sent = 0, total = 0;
+        ~HeavyFile() {
+            f.close();
+            // only a slow one or one cut short (#205: one line per icon of every page load)
+            if (icon.length() && (sent < total || millis() - start >= 500))
+                dbgMachine("ICON %s: from storage, %u of %u B in %lu ms%s", icon.c_str(), (unsigned)sent,
+                           (unsigned)total, millis() - start, sent < total ? " (ENDED EARLY)" : "");
+        }
     };
     auto state = std::make_shared<HeavyFile>();
     state->f = f;
+    if (icon)
+        state->icon = path;
+    state->start = millis();
+    state->total = f.size();
     state->gate.ip = request->client()->getRemoteAddress();
-    const size_t total = f.size();
+    const size_t total = state->total; // one size, not a second storage call (REVIEW_980.md #10)
     AsyncWebServerResponse *resp = request->beginResponse(
         type, total, [state, total](uint8_t *buf, size_t maxLen, size_t index) -> size_t {
             if (!state->gate.take())
                 return RESPONSE_TRY_AGAIN;
             const size_t n = state->f.read(buf, maxLen);
+            state->sent += n;
             if (n == 0 || index + n >= total)
                 state->gate.give();
             return n;
@@ -767,12 +841,15 @@ static void sendTaggedFile(AsyncWebServerRequest *request, const String &path, c
 // Free storage for the pages' meters and the upload checks. LittleFS walks the whole storage to
 // count (seconds with many files): done on the web server's task, that tripped the watchdog and
 // restarted the machine (2026-10-02, the log's backtrace: lfs_fs_traverse in async_tcp). So
-// WebUIPlugin::loop counts (at start, every 30 s, and after a theme or video changes) and the
-// server only reads the number.
+// the background task counts (the "storage walk", ~5 s holding the storage: at start and every
+// 15 minutes in standby) and the server only reads the number; between walks every file the
+// machine adds or removes moves it by its size (storageMoved, #177).
 static volatile size_t storageFreeCache = 0;
 static volatile size_t storageTotalCache = 0; // totalBytes() walks the storage too (esp_littlefs_info)
 static volatile unsigned long storageFreeAt = 0; // 0: count again
 static size_t storageFreeBytes() { return storageFreeCache; }
+// the walk's new count and the moves by size come from different tasks (#177): one at a time
+static std::mutex storageFreeMutex;
 static size_t storageTotalBytes() { return storageTotalCache; }
 // The count runs on its own low-priority task (user 2026-10-09): on the main loop it stopped the
 // status stream ~2 s every 30 s, and up to 14 s right after a shot, so the tablet fell behind,
@@ -802,18 +879,23 @@ static int32_t nextWalkSeconds() {
     const uint32_t since = millis() - from;
     return since >= WALK_EVERY_MS ? 0 : (int32_t)((WALK_EVERY_MS - since + 999) / 1000);
 }
+// a pass of backgroundWork() is wanted (counted: a wake for the Debug log alone runs no pass, #4)
+static std::atomic<uint32_t> backgroundWakes{0};
 static void backgroundWake() {
+    backgroundWakes.fetch_add(1);
     if (storageCountTask != nullptr)
         xTaskNotifyGive(storageCountTask);
 }
-static void storageChanged() {
-    storageCountDue = true;
-    backgroundWake();
+// the Debug log turned ON: the task starts its once-a-second turn for it (REVIEW_980.md #4)
+static void backgroundWakeForLog() {
+    if (storageCountTask != nullptr)
+        xTaskNotifyGive(storageCountTask);
 }
 // A theme's files changed: the free figure moves by their size instead of counting the whole
 // storage again (the count after each of a save's 3 writes held the theme list ~20 s, 2026-10-18);
 // the count in standby (every 15 minutes) corrects any drift.
 static void storageMoved(size_t freed, size_t taken) {
+    std::lock_guard<std::mutex> lock(storageFreeMutex);
     if (!storageFreeAt)
         return; // not counted yet: the first count sets it
     const size_t f = storageFreeCache + freed;
@@ -823,26 +905,121 @@ static void storageMoved(size_t freed, size_t taken) {
 // For ShotHistoryPlugin's cleanup after every shot (audit S8-M4): the counted figure (0 = not
 // counted yet), and what it freed, added without a recount (a recount right after a shot was
 // the 14 s freeze).
-size_t webStorageFreeCached() { return storageFreeAt ? storageFreeCache : 0; }
+// never 0 once counted (REVIEW_980.md #6): 0 means "not counted" to the shot cleanup, which then
+// walks the whole storage itself
+size_t webStorageFreeCached() {
+    if (!storageFreeAt)
+        return 0;
+    const size_t free = storageFreeCache;
+    return free ? free : 1;
+}
 void webStorageFreed(size_t bytes) {
+    std::lock_guard<std::mutex> lock(storageFreeMutex);
     if (storageFreeAt)
         storageFreeCache = storageFreeCache + bytes;
+}
+// A shot file kept (ShotHistoryPlugin::finishShot, #177): its size off the free figure, so the
+// cleanup and the upload check don't count space that isn't there until the next walk.
+void webStorageTaken(size_t bytes) { storageMoved(0, bytes); }
+// What LittleFS takes for a file of this size (REVIEW_980.md #5/#6): whole 4 KB blocks; a file of
+// up to 512 bytes sits inside its folder's entry (CONFIG_LITTLEFS_CACHE_SIZE 512 in the build's
+// sdkconfig), with no block of its own.
+size_t webStoredBytes(size_t bytes) { return bytes > 512 ? storageBlocks(bytes) : 0; }
+// A file went from before to after bytes (0 = not there): the free figure moves by its blocks.
+void webStorageFileChanged(size_t before, size_t after) {
+    const size_t was = webStoredBytes(before);
+    const size_t now = webStoredBytes(after);
+    if (was != now)
+        storageMoved(was, now);
 }
 static volatile bool customListValid = false; // false: rebuild (WebUIPlugin::loop)
 static volatile bool customListReady = false; // a list has been built at least once
 static volatile bool customListBuilding = false;
 static bool customUploadFailed = false;
+static size_t customUploadRoom = 0; // 1 MB stays free (the Settings meter says so): an upload may only use the free space above it.
+// A replaced picture whose old file was busy (a page reading it: errno 16, #173): the new one waits
+// as its .tmp and WebUIPlugin::loop swaps it in once the old one is free (every 0.5 s, up to 60 s).
+struct PendingSwap {
+    String tmp, dest, id;
+    size_t size, old;
+    unsigned long since, next;
+};
+static std::vector<PendingSwap> pendingSwaps;
+static std::mutex pendingSwapMutex;
+// A theme or video folder whose delete found a file busy (REVIEW_980.md R4-1: a page or device still
+// reading it, errno EBUSY): the theme or video already left its list, so nothing could delete what
+// stayed behind. The loop removes what is left once it is free: every 0.5 s for a minute, then
+// every 5 s, up to 10 minutes. A new picture or video upload into the folder cancels it (a restore
+// right after a delete). Under pendingSwapMutex.
+struct PendingRemove {
+    String dir;
+    unsigned long since, next;
+};
+static std::vector<PendingRemove> pendingRemoves;
+static void queueRemove(const String &dir) {
+    if (!LittleFS.exists(dir))
+        return; // all of it went
+    const unsigned long now = millis();
+    {
+        std::lock_guard<std::mutex> lock(pendingSwapMutex);
+        for (auto &r : pendingRemoves)
+            if (r.dir == dir) {
+                r.next = now + 500;
+                return;
+            }
+        pendingRemoves.push_back({dir, now, now + 500});
+    }
+    dbgMachine("DELETE %s: a file is busy, removed once it is free", dir.c_str());
+}
+// a new upload into the folder (caller holds pendingSwapMutex)
+static void cancelRemoveLocked(const String &dir) {
+    pendingRemoves.erase(std::remove_if(pendingRemoves.begin(), pendingRemoves.end(),
+                                        [&](const PendingRemove &r) { return r.dir == dir; }),
+                         pendingRemoves.end());
+}
+// The machine's last moments, kept through a restart (RTC memory, not cleared by a reset; a power
+// cut loses it), for the debug log's first line after a restart (#173).
+struct Beat {
+    uint32_t magic, uptime, heapInt, largest, psram;
+    char what[64];
+};
+static constexpr uint32_t BEAT_MAGIC = 0xBEA70173;
+static RTC_NOINIT_ATTR Beat lastBeat;
+static Beat prevBeat;
+static bool prevBeatChecked = false;
+static bool prevBeatValid = false;
+static char beatWhat[64] = "idle";
+static void checkPrevBeat() {
+    if (prevBeatChecked)
+        return;
+    prevBeatChecked = true;
+    prevBeat = lastBeat;
+    prevBeatValid = prevBeat.magic == BEAT_MAGIC;
+    prevBeat.what[sizeof prevBeat.what - 1] = 0;
+    lastBeat.magic = 0;
+}
+// the upload log (#172): a file part reached the machine, why it was refused, bytes written
+static bool customUploadSawFile = false;
+// an icon upload's bytes, kept to go straight into the memory copy (#178); PSRAM, up to 64 KB
+static uint8_t *customUploadCopy = nullptr;
+// which upload the state above belongs to, and whether its last part was handled (REVIEW_980.md #9)
+static uint32_t customUploadSeq = 0;
+static bool customUploadFinalSeen = false;
+static String customUploadWhy;
+static size_t customUploadBytes = 0;
 
 static bool isCustomThemeId(const String &id) { return id.length() > 1 && id[0] == 'u' && isThemeName(id); }
 
 static String customTag(const String &id) { return imageTag(("/ct/" + id + "/tag").c_str()); }
 
-static void writeCustomTag(const String &id, size_t size) {
+static String writeCustomTag(const String &id, size_t size) {
+    const String tag = "\"" + String(millis()) + "-" + String((unsigned)size) + "\"";
     File tagFile = LittleFS.open("/ct/" + id + "/tag", "w");
     if (tagFile) {
-        tagFile.printf("\"%lu-%u\"", millis(), (unsigned)size);
+        tagFile.print(tag);
         tagFile.close();
     }
+    return tag; // the new icon goes into the memory copy with it (#178)
 }
 
 // The lists are also kept in files (2026-10-18: every storage lookup takes ~86 ms, so rebuilding
@@ -858,10 +1035,14 @@ static volatile bool customSaveDue = false;     // the list changed: write its f
 static volatile bool videoSaveDue = false;
 static volatile bool themesFileOnDisk = false;  // so an edit deletes it without asking storage first
 static volatile bool videosFileOnDisk = false;
+// #222: the saved lists' sizes, so deleting or writing one moves the free figure without asking storage.
+// They went unseen: a walk between an edit's delete and the rewrite was off by their blocks (-96 KB
+// after the owner's restore, 2026-11-20: the themes list's 23 blocks and the videos list's 1).
+static volatile size_t themesFileBytes = 0;
+static volatile size_t videosFileBytes = 0;
 
-static void removeListFile(const char *path) {
-    if (LittleFS.exists(path))
-        LittleFS.remove(path);
+static bool removeListFile(const char *path) {
+    return LittleFS.exists(path) && LittleFS.remove(path);
 }
 
 // One read into PSRAM (Stream::readString adds one byte at a time).
@@ -890,16 +1071,35 @@ static bool writeListTmp(const char *path, const String &text) {
     const bool ok = f && f.print(text) == text.length();
     if (f)
         f.close();
+    if (ok)
+        webStorageFileChanged(0, text.length()); // the .tmp's blocks (#222)
     return ok;
 }
-// ok: the .tmp takes the file's place; else the .tmp goes and the file stays deleted
-static void commitListTmp(const char *path, bool ok) {
+// ok: the .tmp takes the file's place; else the .tmp goes and the file stays deleted. #222: oldBytes is
+// the file's size now, newBytes the .tmp's as writeListTmp counted it; both move the free figure.
+static void commitListTmp(const char *path, bool ok, size_t oldBytes = 0, size_t newBytes = 0) {
     const String tmp = String(path) + ".tmp";
-    removeListFile(path);
+    if (removeListFile(path))
+        webStorageFileChanged(oldBytes, 0);
     if (ok)
-        LittleFS.rename(tmp, path);
-    else
-        removeListFile(tmp.c_str()); // a half-written or out-of-date file is never used
+        LittleFS.rename(tmp, path); // its blocks were counted as the .tmp
+    else if (removeListFile(tmp.c_str())) // a half-written or out-of-date file is never used
+        webStorageFileChanged(newBytes, 0);
+}
+
+// Arduino's String loses its length past 64 KB each time it grows (WString.cpp's changeBuffer keeps
+// it in a uint16_t): 52 themes made a 67,562-byte list and its end wrote over its start, leaving a
+// 2,026-byte scrap the page couldn't read (PLAN_977.md #144, 2026-11-14). So the list is written
+// into one block of its exact size and copied into an empty String once; it never grows.
+static void serializeList(const JsonDocument &doc, String &json) {
+    json = String();
+    const size_t n = measureJson(doc);
+    char *buf = (char *)heap_caps_malloc(n + 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!buf)
+        return; // empty: not valid JSON, so the next change reads every theme again
+    serializeJson(doc, buf, n + 1);
+    json = buf; // into an empty String: one block of n + 1 bytes, in PSRAM
+    heap_caps_free(buf);
 }
 
 // Reads every custom theme's settings from storage (slow: ~3 lookups of ~86 ms per theme).
@@ -932,8 +1132,7 @@ static void readAllThemes(String &json, std::vector<std::pair<String, String>> &
             list.add(m);
         }
     }
-    json.reserve(measureJson(doc) + 1); // ~17 KB: one block, in PSRAM (over 4 KB)
-    serializeJson(doc, json);
+    serializeList(doc, json);
 }
 
 // The list GET /api/custom-themes answers with, from storage. Slow, so it runs on the background
@@ -971,8 +1170,10 @@ static void customThemeChanged(const String &id) {
         customPatchBusy = true;
         // the saved list no longer matches storage: gone first, written again after the redo
         if (themesFileOnDisk) {
-            LittleFS.remove(THEMES_FILE);
+            if (LittleFS.remove(THEMES_FILE))
+                webStorageFileChanged(themesFileBytes, 0); // #222: its blocks are free
             themesFileOnDisk = false;
+            themesFileBytes = 0;
         }
     }
     backgroundWake();
@@ -1034,8 +1235,7 @@ static void patchCustomList() {
                 changed = false; // a picture of a theme without settings yet: nothing listed
             if (changed) {
                 String json;
-                json.reserve(measureJson(doc) + 1); // ~17 KB: one block, in PSRAM (over 4 KB)
-                serializeJson(doc, json);
+                serializeList(doc, json);
                 std::lock_guard<std::mutex> lock(customListMutex);
                 customListJson = std::move(json);
                 auto t = std::find_if(customListTags.begin(), customListTags.end(),
@@ -1077,9 +1277,16 @@ static void serveCustomThemes(AsyncWebServer &server, Controller *controller) {
             std::lock_guard<std::mutex> lock(customListMutex);
             themes = customListJson;
         }
-        const String out = "{\"themes\":" + themes + ",\"free\":" +
-                           String((uint32_t)storageFreeBytes()) + ",\"total\":" +
-                           String((uint32_t)storageTotalBytes()) + "}";
+        // room for all of it first, so adding the parts never grows it past 64 KB (serializeList)
+        String out;
+        out.reserve(themes.length() + 64);
+        out += "{\"themes\":";
+        out += themes;
+        out += ",\"free\":";
+        out += String((uint32_t)storageFreeBytes());
+        out += ",\"total\":";
+        out += String((uint32_t)storageTotalBytes());
+        out += "}";
         sendNoStore(request, out);
     });
 
@@ -1087,10 +1294,11 @@ static void serveCustomThemes(AsyncWebServer &server, Controller *controller) {
         const String rel = request->url().substring(strlen("/custom/"));
         const int slash = rel.indexOf('/');
         const String id = slash > 0 ? rel.substring(0, slash) : String();
-        // page.webp, or thumb.webp (the theme picker's small picture)
+        // page.webp, or thumb.webp (the theme picker's small picture), or meta.json (its settings alone)
         const bool thumb = rel == id + "/thumb.webp";
+        const bool meta = rel == id + "/meta.json";
         const String path = "/ct/" + id + (thumb ? "/thumb.webp" : "/page.webp");
-        if (!isCustomThemeId(id) || (!thumb && rel != id + "/page.webp")) {
+        if (!isCustomThemeId(id) || (!thumb && !meta && rel != id + "/page.webp")) {
             request->send(404);
             return;
         }
@@ -1108,36 +1316,160 @@ static void serveCustomThemes(AsyncWebServer &server, Controller *controller) {
         }
         if (!listed || !customListValid || customPatchBusy)
             tag = customTag(id);
-        sendTaggedFile(request, path, "image/webp", tag);
+        // The picked theme's settings alone (2026-11-23): the page starts its panel and picture from these
+        // instead of waiting for the whole list (68 themes, 89 KB). At most CUSTOM_META_MAX_BYTES, read in one
+        // go and sent at once (no open file while it goes out), so it is never turned away as busy; the
+        // picture's tag goes with it, for the picture's address.
+        if (meta) {
+            File f = LittleFS.open("/ct/" + id + "/meta.json", "r");
+            if (!f || f.isDirectory() || f.size() == 0 || f.size() > CUSTOM_META_MAX_BYTES) {
+                if (f)
+                    f.close();
+                request->send(404);
+                return;
+            }
+            const size_t n = f.size();
+            std::unique_ptr<char[]> buf(new (std::nothrow) char[n + 1]);
+            const size_t got = buf ? f.read(reinterpret_cast<uint8_t *>(buf.get()), n) : 0;
+            f.close();
+            if (got != n) {
+                request->send(503); // no memory or a short read: the page waits for the list as before
+                return;
+            }
+            buf[n] = '\0';
+            AsyncWebServerResponse *res = request->beginResponse(200, "application/json", String(buf.get()));
+            res->addHeader("Cache-Control", "no-store");
+            res->addHeader("X-Theme-Tag", tag);
+            request->send(res);
+            return;
+        }
+        const bool picked = !thumb && bgSettings != nullptr && bgSettings->getHolidayMode() == id;
+        sendTaggedFile(request, path, "image/webp", tag, picked);
     });
 
     server.on(
         "/api/custom-theme-file", HTTP_POST,
         [](AsyncWebServerRequest *request) {
             const bool ok = customUploadDir.length() && !customUploadFailed;
+            // upload log (PLAN_979.md #172, the owner: "see exactly what is happening"): every
+            // answer, and why a refusal
+            if (!ok)
+                dbgMachine("UPLOAD %s answer 400: %s", request->url().c_str(),
+                       !customUploadSawFile ? "no file part reached the machine"
+                                            : (customUploadWhy.length() ? customUploadWhy.c_str() : "failed"));
+            else
+                dbgMachine("UPLOAD %s/%s answer 200 (%u B)", customUploadDir.c_str(), customUploadName.c_str(),
+                       (unsigned)customUploadBytes);
             customUploadDir = "";
+            customUploadSawFile = false;
+            customUploadWhy = "";
+            if (customUploadCopy) {
+                heap_caps_free(customUploadCopy);
+                customUploadCopy = nullptr;
+            }
+            snprintf(beatWhat, sizeof beatWhat, "idle (last: %s)", request->url().c_str());
             request->send(ok ? 200 : 400, "application/json", ok ? "{\"success\":true}" : "{\"success\":false}");
         },
         [](AsyncWebServerRequest *request, String filename, size_t index, uint8_t *data, size_t len, bool final) {
             if (index == 0) {
-                if (customUpload)
+                if (customUpload) {
+                    // another upload's file still open: that one never finished (#172)
+                    dbgMachine("UPLOAD another upload was still open (%s/%s), closed", customUploadDir.c_str(),
+                           customUploadName.c_str());
                     customUpload.close();
+                }
                 const String id = request->hasArg("id") ? request->arg("id") : String();
                 // name=thumb: the theme picker's small picture (thumb.webp), else the picture
                 customUploadName = request->hasArg("name") && request->arg("name") == "thumb" ? "thumb" : "page";
-                customUploadFailed = !isCustomThemeId(id) ||
-                                     storageFreeBytes() < CUSTOM_MIN_FREE_BYTES;
+                customUploadSawFile = true;
+                customUploadBytes = 0;
+                const uint32_t seq = ++customUploadSeq;
+                customUploadFinalSeen = false;
+                if (customUploadCopy) {
+                    heap_caps_free(customUploadCopy);
+                    customUploadCopy = nullptr;
+                }
+                if (customUploadName == "thumb")
+                    customUploadCopy = static_cast<uint8_t *>(heap_caps_malloc(64 * 1024, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+                const size_t free = storageFreeBytes();
+                customUploadWhy = !isCustomThemeId(id)            ? "bad theme id"
+                                  : free < CUSTOM_MIN_FREE_BYTES ? "storage under 1 MB free"
+                                                                 : "";
+                customUploadFailed = customUploadWhy.length() > 0;
+                customUploadRoom = free > CUSTOM_MIN_FREE_BYTES ? free - CUSTOM_MIN_FREE_BYTES : 0;
                 customUploadDir = customUploadFailed ? String() : "/ct/" + id;
+                snprintf(beatWhat, sizeof beatWhat, "upload %s %s", id.c_str(), customUploadName.c_str());
                 if (!customUploadFailed) {
+                    // a newer upload of the same file: its waiting swap is dropped (#173)
+                    {
+                        const String d = customUploadDir + "/" + customUploadName + ".webp";
+                        std::lock_guard<std::mutex> lock(pendingSwapMutex);
+                        cancelRemoveLocked(customUploadDir); // the theme comes back (R4-1)
+                        for (auto it = pendingSwaps.begin(); it != pendingSwaps.end();) {
+                            if (it->dest == d) {
+                                storageMoved(storageBlocks(it->size), 0); // its .tmp is rewritten now (#5)
+                                it = pendingSwaps.erase(it);
+                            } else {
+                                ++it;
+                            }
+                        }
+                    }
                     LittleFS.mkdir("/ct");
                     LittleFS.mkdir(customUploadDir);
                     customUpload = LittleFS.open(customUploadDir + "/" + customUploadName + ".tmp", "w", true);
                     customUploadFailed = !customUpload;
+                    if (customUploadFailed)
+                        customUploadWhy = "could not open the file";
                 }
+                dbgMachine("UPLOAD %s %s start, free %u KB%s%s", id.c_str(), customUploadName.c_str(), (unsigned)(free / 1024),
+                       customUploadFailed ? ": REFUSED " : "", customUploadWhy.c_str());
+                // the connection gone before the answer (#172)
+                request->onDisconnect([id, seq]() {
+                    if (seq != customUploadSeq || !customUploadSawFile)
+                        return; // answered, or a newer upload holds the state now
+                    dbgMachine("UPLOAD %s connection closed before the answer (%u B in)", id.c_str(),
+                               (unsigned)customUploadBytes);
+                    // what it left goes now (REVIEW_980.md #9), not when the next upload starts: its
+                    // open .tmp (unless its last part was handled: then it was renamed or waits),
+                    // its 64 KB memory copy and the flags the upload log reads
+                    if (!customUploadFinalSeen) {
+                        if (customUpload)
+                            customUpload.close();
+                        if (customUploadDir.length())
+                            LittleFS.remove(customUploadDir + "/" + customUploadName + ".tmp");
+                    }
+                    if (customUploadCopy) {
+                        heap_caps_free(customUploadCopy);
+                        customUploadCopy = nullptr;
+                    }
+                    customUploadDir = "";
+                    customUploadSawFile = false;
+                    customUploadWhy = "";
+                });
             }
-            if (!customUploadFailed && len)
-                customUploadFailed = index + len > HOLIDAY_FILE_MAX_BYTES || customUpload.write(data, len) != len;
+            if (!customUploadFailed && len) {
+                if (index + len > HOLIDAY_FILE_MAX_BYTES) {
+                    customUploadFailed = true;
+                    customUploadWhy = "over 1 MB";
+                } else if (index + len > customUploadRoom) {
+                    customUploadFailed = true;
+                    customUploadWhy = "it would leave under 1 MB free";
+                } else if (customUpload.write(data, len) != len) {
+                    customUploadFailed = true;
+                    customUploadWhy = "write failed at " + String((unsigned)index) + " B";
+                }
+                if (customUploadCopy) {
+                    if (index + len <= 64 * 1024) {
+                        memcpy(customUploadCopy + index, data, len);
+                    } else { // too big for a memory copy: the background refill decides
+                        heap_caps_free(customUploadCopy);
+                        customUploadCopy = nullptr;
+                    }
+                }
+                customUploadBytes = index + len;
+            }
             if (final) {
+                customUploadFinalSeen = true;
                 if (customUpload)
                     customUpload.close();
                 const String tmp = customUploadDir + "/" + customUploadName + ".tmp";
@@ -1154,14 +1486,47 @@ static void serveCustomThemes(AsyncWebServer &server, Controller *controller) {
                             o.close();
                         }
                     }
-                    LittleFS.remove(dest);
+                    const bool hadOld = LittleFS.exists(dest);
+                    const bool removed = LittleFS.remove(dest);
+                    const bool oldGone = !LittleFS.exists(dest);
+                    errno = 0;
                     customUploadFailed = !LittleFS.rename(tmp, dest);
-                    // the small picture too: a new tag is a new address, so a browser that kept
-                    // the old small picture (sendTaggedFile) fetches the new one
-                    if (!customUploadFailed)
-                        writeCustomTag(customUploadDir.substring(4), index + len);
-                    storageMoved(storageBlocks(old), customUploadFailed ? 0 : index + len);
-                    customThemeChanged(customUploadDir.substring(4));
+                    bool waiting = false;
+                    if (customUploadFailed) {
+                        // the details (#172: "rename failed" on 3 small pictures in a restore)
+                        const int err = errno;
+                        dbgMachine("UPLOAD %s rename failed: old file there %d (%u B), removed %d, gone after %d, "
+                                   "tmp there %d, errno %d (%s)",
+                                   dest.c_str(), hadOld, (unsigned)old, removed, oldGone, LittleFS.exists(tmp), err,
+                                   strerror(err));
+                        // the old file busy (a page reading it, #172 log): the new one waits and is
+                        // swapped in by the loop once the old one is free (#173)
+                        if (err == EBUSY && LittleFS.exists(tmp)) {
+                            const unsigned long now = millis();
+                            {
+                                std::lock_guard<std::mutex> lock(pendingSwapMutex);
+                                pendingSwaps.push_back({tmp, dest, customUploadDir.substring(4), index + len, old,
+                                                        now, now + 500});
+                            }
+                            storageMoved(0, index + len); // the waiting .tmp takes its room now (#5)
+                            customUploadFailed = false;
+                            waiting = true;
+                            dbgMachine("UPLOAD %s waits: swapped in once the old one is free", dest.c_str());
+                        } else {
+                            customUploadWhy = "rename failed";
+                        }
+                    }
+                    if (!waiting) {
+                        // the small picture too: a new tag is a new address, so a browser that kept
+                        // the old small picture (sendTaggedFile) fetches the new one
+                        if (!customUploadFailed) {
+                            const String tag = writeCustomTag(customUploadDir.substring(4), index + len);
+                            if (customUploadCopy)
+                                putSmallPicture(dest, tag, customUploadCopy, index + len);
+                        }
+                        storageMoved(storageBlocks(old), customUploadFailed ? 0 : index + len);
+                        customThemeChanged(customUploadDir.substring(4));
+                    }
                 }
             }
         });
@@ -1180,9 +1545,15 @@ static void serveCustomThemes(AsyncWebServer &server, Controller *controller) {
         if (f)
             f.close();
         if (ok) {
+            size_t had = 0;
+            if (File o = LittleFS.open("/ct/" + id + "/meta.json", "r")) {
+                had = o.size();
+                o.close();
+            }
             LittleFS.remove("/ct/" + id + "/meta.json");
             LittleFS.rename("/ct/" + id + "/meta.tmp", "/ct/" + id + "/meta.json");
-            customThemeChanged(id); // settings are at most 4 KB: the count in standby picks them up
+            webStorageFileChanged(had, meta.length()); // the free figure (R4-2: removeTree counts it at delete)
+            customThemeChanged(id);
         }
         request->send(ok ? 200 : 500, "application/json", ok ? "{\"success\":true}" : "{\"success\":false}");
     });
@@ -1205,11 +1576,22 @@ static void serveCustomThemes(AsyncWebServer &server, Controller *controller) {
                 return;
             }
         }
+        {
+            // its waiting swaps go with it (REVIEW_980.md #8): removeTree below counts their .tmp
+            const String dir = "/ct/" + id + "/";
+            std::lock_guard<std::mutex> lock(pendingSwapMutex);
+            pendingSwaps.erase(std::remove_if(pendingSwaps.begin(), pendingSwaps.end(),
+                                              [&](const PendingSwap &w) { return w.dest.startsWith(dir); }),
+                               pendingSwaps.end());
+        }
         storageMoved(removeTree("/ct/" + id), 0);
+        queueRemove("/ct/" + id); // a file still busy: finished by the loop (R4-1)
         customThemeChanged(id);
         Settings &settings = controller->getSettings();
         if (settings.getHolidayMode() == id) {
-            settings.setHolidayMode("auto");
+            // the default theme (Neo, #169) if it is still there, else "auto" (REVIEW_980.md R2-8)
+            const String neo = DEFAULT_THEME;
+            settings.setHolidayMode(id != neo && LittleFS.exists("/ct/" + neo + "/page.webp") ? neo : String("auto"));
             settings.save();
             markChanged(CHANGED_SETTINGS);
         }
@@ -1232,12 +1614,95 @@ static void serveCustomThemes(AsyncWebServer &server, Controller *controller) {
 //   POST /api/video-delete?id=<id>        removes it (the setting's choice is cleared)
 static constexpr size_t VIDEO_BUDGET_BYTES = 3 * 1024 * 1024;
 static constexpr size_t VIDEO_STILL_MAX_BYTES = 256 * 1024;
+
+// Brew button effects (#209): every saved effect in one file, /fx.json, written whole by the page
+// ({"effects":[...]}: a generator's settings ~200 B, or pasted code ~2 KB). One file, not a folder each
+// like the videos: a LittleFS folder takes 8 KB before its first file.
+static constexpr size_t FX_FILE_MAX = 256 * 1024;
+// The list in PSRAM (review B14): served without touching the storage (a read during the ~6 s storage walk would
+// freeze the web server), read from the file once per start, replaced by each save's own bytes.
+static std::shared_ptr<char> fxCache;
+static size_t fxCacheLen = 0;
+static bool fxCacheReady = false;
+// The save being received, one at a time (review B2): its bytes in PSRAM until they are whole and checked.
+static AsyncWebServerRequest *fxUploadBy = nullptr;
+static char *fxUploadBuf = nullptr;
+static unsigned long fxUploadAt = 0;
+static bool fxUploadTooBig = false;
+// The list's version (review B3): random at each start, +1 per save. A page saves over the version it read
+// (?base=), so a save made from an older list is refused (409) and the page redoes its change on the new one.
+static uint32_t fxVersion = 0;
+static uint32_t fxVer() {
+    if (!fxVersion)
+        fxVersion = esp_random() | 1;
+    return fxVersion;
+}
+// A save's answer, kept with its request (request->_tempObject: freed with the request).
+enum : uint8_t { FX_OK = 0, FX_FAILED = 1, FX_AGAIN = 2, FX_NO_ROOM = 3 };
+static void fxResult(AsyncWebServerRequest *request, uint8_t r) {
+    if (!request->_tempObject)
+        request->_tempObject = malloc(1);
+    if (request->_tempObject)
+        *static_cast<uint8_t *>(request->_tempObject) = r;
+}
+// The save being received is given up: its slot and bytes freed.
+static void fxUploadDrop() {
+    if (fxUploadBuf)
+        heap_caps_free(fxUploadBuf);
+    fxUploadBuf = nullptr;
+    fxUploadBy = nullptr;
+}
+// A list: valid JSON with an "effects" array (review B1, B15: an empty, foreign or broken file never becomes it).
+static bool fxValid(const char *buf, size_t n) {
+    if (n == 0 || buf[0] != '{')
+        return false;
+    JsonDocument doc(&psramAllocator);
+    // nesting limited (review B21): parsed on the web server's task, ~2 KB of stack spare; the list is 4 deep
+    return deserializeJson(doc, buf, n, DeserializationOption::NestingLimit(6)) == DeserializationError::Ok &&
+           doc["effects"].is<JsonArray>();
+}
+// The list from the file, once per start. false: not now (a storage walk is on, or the read failed): 503.
+static bool fxCacheFill() {
+    if (fxCacheReady)
+        return true;
+    if (storageWalking)
+        return false;
+    if (!LittleFS.exists("/fx.json") && LittleFS.exists("/fx.json.old")) // a save cut off between its renames
+        LittleFS.rename("/fx.json.old", "/fx.json");
+    if (LittleFS.exists("/fx.json.tmp")) // one cut off while its file was written (review B5)
+        LittleFS.remove("/fx.json.tmp");
+    File f = LittleFS.exists("/fx.json") ? LittleFS.open("/fx.json", "r") : File();
+    const size_t n = f ? f.size() : 0;
+    char *buf = n && n <= FX_FILE_MAX ? static_cast<char *>(heap_caps_malloc(n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)) : nullptr;
+    const bool got = buf && f.read(reinterpret_cast<uint8_t *>(buf), n) == n;
+    if (f)
+        f.close();
+    if (n && n <= FX_FILE_MAX && !got) { // there but not read: asked again later, never "none" (review B1)
+        if (buf)
+            heap_caps_free(buf);
+        return false;
+    }
+    if (got && fxValid(buf, n)) {
+        fxCache.reset(buf, [](char *ptr) { heap_caps_free(ptr); });
+        fxCacheLen = n;
+    } else { // none, empty, too big or broken: none, and the next save replaces it (review B1, B15)
+        if (buf)
+            heap_caps_free(buf);
+        if (n)
+            dbgMachine("EFFECTS file unreadable (%u B): read as none", (unsigned)n);
+        fxCache.reset();
+        fxCacheLen = 0;
+    }
+    fxCacheReady = true;
+    return true;
+}
 static File videoUpload;
 static String videoUploadDir;
 static String videoUploadPart = "video";
 static bool videoUploadFailed = false;
 static bool videoUploadOverBudget = false;
 static size_t videoUploadLeft = 0;
+static size_t videoUploadRoom = 0; // 1 MB stays free (the Settings meter says so): an upload may only use the free space above it.
 static String videoUploadType; // from the upload's first 12 bytes; empty: read it from the file
 // GET /api/videos' list and each video's size and tag, read from storage by WebUIPlugin::loop
 // (buildVideoList), never on the web server's task: ~5 LittleFS opens per video there held
@@ -1298,7 +1763,7 @@ static String videoListToJson(const PsramVector<VideoEntry> &entries) {
             v["once"] = true;
     }
     String json;
-    serializeJson(doc, json);
+    serializeList(doc, json); // never grown past 64 KB (serializeList, #144)
     return json;
 }
 
@@ -1314,8 +1779,10 @@ static void editVideo(const String &id, bool create, bool json, bool notify, F c
         std::lock_guard<std::mutex> lock(videoListMutex);
         videoEditSeq++;
         if (videosFileOnDisk) {
-            LittleFS.remove(VIDEOS_FILE);
+            if (LittleFS.remove(VIDEOS_FILE))
+                webStorageFileChanged(videosFileBytes, 0); // #222: its blocks are free
             videosFileOnDisk = false;
+            videosFileBytes = 0;
         }
     }
     if (!videoListReady || videoListBuilding) { // the full read at start is still running:
@@ -1351,6 +1818,354 @@ static void writeTextFile(const String &path, const String &text) {
     if (f) {
         f.print(text);
         f.close();
+    }
+}
+
+// Debug log (PLAN_979.md #164): Settings > Diagnostics' switch, OFF by default. /dbg/until holds
+// "on <seconds of running so far>" or "0" (#180, below); the pages hear the switch with the
+// settings and send their lines in batches (POST /api/debug-log, "lines"). The log is two files of
+// up to DEBUG_LOG_PART lines (below), so a forgotten switch can't fill the storage.
+static constexpr size_t DEBUG_BATCH_MAX = 32 * 1024;
+// The log is two files (REVIEW_980.md L1): new lines go to log.txt; at DEBUG_LOG_PART lines it
+// becomes log.1.txt (a rename) and a new log.txt starts, so 750 to 1500 lines are kept. Before, the
+// one file was cut back by rewriting it: with 1500 lines ~200 KB read and ~190 KB written each time,
+// up to ~3.6 s (measured) while everything that asked "is the log on?" waited.
+static const char *const DEBUG_LOG_PATH = "/dbg/log.txt";
+static const char *const DEBUG_LOG_OLD_PATH = "/dbg/log.1.txt";
+static const char *const DEBUG_UNTIL_PATH = "/dbg/until";
+static constexpr int DEBUG_LOG_PART = 750;
+static std::mutex debugLogMutex; // the log files only (L1: the switch has its own lock)
+static int debugLogLines = -1;   // lines in log.txt; -1: not counted yet
+static bool debugBootNoted = false;
+
+static int countNewlines(const char *p, size_t n) {
+    int c = 0;
+    for (size_t i = 0; i < n; i++)
+        if (p[i] == '\n')
+            c++;
+    return c;
+}
+
+// The switch by the machine's own running time (#180, the owner: no internet time): ON counts up
+// to 24 h of running, saved every 15 minutes ("on <seconds>" in /dbg/until), so a restart goes on
+// from there; at 24 h the machine turns it OFF itself, saves that and tells the pages. Returns the
+// ms left (0 = OFF); the pages show the switch from it (settings debugLeftMs).
+static constexpr uint64_t DEBUG_RUN_LIMIT_MS = 24ULL * 3600 * 1000;
+static constexpr unsigned long DEBUG_SAVE_EVERY_MS = 15UL * 60 * 1000;
+static std::mutex debugStateMutex;     // the switch only, never held across the log's file work (L1)
+static std::atomic<bool> debugIsOn{false}; // the switch in one read (L1); set wherever it is worked out
+static int debugState = -1;            // -1: not read from storage yet, 0 OFF, 1 ON
+static uint64_t debugRunMs = 0;        // running time ON, as of debugRunBase
+static unsigned long debugRunBase = 0; // millis() of that
+static unsigned long debugSavedAt = 0;
+static void debugSaveLocked() {
+    if (!LittleFS.exists("/dbg"))
+        LittleFS.mkdir("/dbg");
+    writeTextFile(DEBUG_UNTIL_PATH, debugState == 1 ? "on " + String((uint32_t)(debugRunMs / 1000)) : String("0"));
+    debugSavedAt = millis();
+}
+// fromLoop: only the loop (once a second) saves the running time and turns it OFF at 24 h; any
+// other caller (the web server's task: icons, uploads) only reads (REVIEW_980.md #4).
+static double debugUntil(bool fromLoop = false) {
+    bool turnedOff = false;
+    double left = 0;
+    {
+        std::lock_guard<std::mutex> lock(debugStateMutex);
+        const unsigned long now = millis();
+        if (debugState < 0) {
+            debugState = 0;
+            debugRunMs = 0;
+            if (LittleFS.exists(DEBUG_UNTIL_PATH)) {
+                File f = LittleFS.open(DEBUG_UNTIL_PATH, "r");
+                if (f) {
+                    const String t = f.readString();
+                    f.close();
+                    if (t.startsWith("on ")) {
+                        debugState = 1;
+                        debugRunMs = (uint64_t)t.substring(3).toInt() * 1000;
+                    }
+                    // anything else stays OFF (REVIEW_980.md #7): the first build's "until" time
+                    // counted as ON for a fresh 24 h, even when that time was long past
+                }
+            }
+            debugRunBase = now;
+            debugSavedAt = now;
+        }
+        if (debugState == 1) {
+            const uint64_t run = debugRunMs + (now - debugRunBase);
+            if (run >= DEBUG_RUN_LIMIT_MS) {
+                if (fromLoop) {
+                    debugState = 0;
+                    debugRunMs = 0;
+                    debugSaveLocked();
+                    turnedOff = true;
+                } // else: OFF from now (left stays 0); the loop saves it within a second
+            } else {
+                if (fromLoop && now - debugSavedAt >= DEBUG_SAVE_EVERY_MS) {
+                    debugRunMs = run;
+                    debugRunBase = now;
+                    debugSaveLocked();
+                }
+                left = (double)(DEBUG_RUN_LIMIT_MS - run);
+            }
+        }
+        debugIsOn.store(left > 0, std::memory_order_relaxed); // under the lock: a flip of the switch can't be undone
+    }
+    if (turnedOff)
+        markChanged(CHANGED_SETTINGS); // every open page shows OFF
+    return left;
+}
+static void setDebugUntil(double until) {
+    {
+        std::lock_guard<std::mutex> lock(debugStateMutex);
+        debugState = until > 0 ? 1 : 0; // ON: 24 h of running from now
+        debugRunMs = 0;
+        debugRunBase = millis();
+        debugSaveLocked();
+        debugIsOn.store(debugState == 1, std::memory_order_relaxed);
+    }
+    backgroundWakeForLog();
+}
+// Is the log ON? One read (REVIEW_980.md L1: every log call used to take the lock the log's file
+// work held, up to seconds). Only the first call after a start reads the switch from storage.
+static bool debugOnNow() {
+    if (debugIsOn.load(std::memory_order_relaxed))
+        return true;
+    if (debugState >= 0)
+        return false; // known: OFF
+    return debugUntil() > 0;
+}
+
+// Lines waiting for the loop to write them (REVIEW_980.md #4): written on the web server's task
+// (icons, uploads, the pages' batches) or under another lock, the file stalled them behind the
+// storage. One PSRAM buffer of at most DEBUG_BATCH_MAX bytes; when full the oldest lines go first.
+// 64 KB (REVIEW_980.md R7-3: 32 KB, the size of one page batch, could overflow while the
+// background task was busy for seconds); lines that still don't fit are counted and the log says
+// how many went (never dropped without a word).
+static constexpr size_t DEBUG_QUEUE_MAX = 64 * 1024;
+static std::mutex debugQueueMutex;
+static PsramString debugQueue;
+static size_t debugQueueDropped = 0; // lines dropped since the last write
+static void queueDebug(const char *text, size_t len) {
+    if (!len)
+        return;
+    std::lock_guard<std::mutex> lock(debugQueueMutex);
+    for (size_t i = 0; i < len; i++)
+        if (text[i] != '\r')
+            debugQueue.push_back(text[i]);
+    if (debugQueue.empty() || debugQueue.back() != '\n')
+        debugQueue.push_back('\n');
+    if (debugQueue.size() > DEBUG_QUEUE_MAX) {
+        const size_t cut = debugQueue.find('\n', debugQueue.size() - DEBUG_QUEUE_MAX);
+        const size_t end = cut == PsramString::npos ? debugQueue.size() : cut + 1;
+        for (size_t i = 0; i < end; i++)
+            if (debugQueue[i] == '\n')
+                debugQueueDropped++;
+        debugQueue.erase(0, end);
+    }
+}
+
+static void clearDebugLog() {
+    {
+        std::lock_guard<std::mutex> lock(debugQueueMutex);
+        debugQueue.clear(); // lines still waiting go too
+    }
+    std::lock_guard<std::mutex> lock(debugLogMutex);
+    for (const char *path : {DEBUG_LOG_PATH, DEBUG_LOG_OLD_PATH}) {
+        if (!LittleFS.exists(path))
+            continue;
+        size_t had = 0;
+        if (File f = LittleFS.open(path, "r")) {
+            had = f.size();
+            f.close();
+        }
+        if (LittleFS.remove(path))
+            webStorageFileChanged(had, 0); // the free figure (REVIEW_980.md #5)
+    }
+    debugLogLines = 0;
+}
+
+// The log file read whole into PSRAM (nullptr: not there, or not read to the end); *len its size.
+// Never as one String (REVIEW_980.md R7-13): Arduino-ESP32 2.0.17's String keeps its length in a
+// uint16_t when it grows (WString.cpp changeBuffer, `uint16_t oldLen`), so past 65,535 characters
+// readString() came back as a scrap (the file's first 15 bytes and one more): the log then showed
+// nothing, and its trim wrote that scrap over it.
+static size_t fileSizeAt(const char *path) {
+    if (!LittleFS.exists(path))
+        return 0;
+    File f = LittleFS.open(path, "r");
+    if (!f)
+        return 0;
+    const size_t n = f.size();
+    f.close();
+    return n;
+}
+// Reads a log file into buf (room for its size), returns the bytes read (0: not there or not read whole).
+static size_t readLogPart(const char *path, char *buf, size_t room) {
+    if (!LittleFS.exists(path))
+        return 0;
+    File f = LittleFS.open(path, "r");
+    if (!f)
+        return 0;
+    const size_t n = f.size();
+    const size_t got = n <= room ? f.read(reinterpret_cast<uint8_t *>(buf), n) : 0;
+    f.close();
+    return got == n ? n : 0;
+}
+// The whole log (log.1.txt then log.txt) read into PSRAM; nullptr when there is none. Caller holds
+// debugLogMutex.
+static char *readDebugLogFile(size_t *len) {
+    *len = 0;
+    const size_t oldSize = fileSizeAt(DEBUG_LOG_OLD_PATH), newSize = fileSizeAt(DEBUG_LOG_PATH);
+    if (!oldSize && !newSize)
+        return nullptr;
+    char *buf = static_cast<char *>(heap_caps_malloc(oldSize + newSize + 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    if (!buf)
+        return nullptr;
+    size_t n = readLogPart(DEBUG_LOG_OLD_PATH, buf, oldSize);
+    n += readLogPart(DEBUG_LOG_PATH, buf + n, newSize);
+    buf[n] = 0;
+    *len = n;
+    return buf;
+}
+static void appendDebugLog(const char *data, size_t len) {
+    std::lock_guard<std::mutex> lock(debugLogMutex);
+    if (!LittleFS.exists("/dbg"))
+        LittleFS.mkdir("/dbg");
+    // the machine's own line, once per run: when it started and why (short: a String is fine)
+    String boot;
+    if (!debugBootNoted) {
+        debugBootNoted = true;
+        checkPrevBeat();
+        String prev = "no record of the previous run (power cut, or a first start)";
+        if (prevBeatValid)
+            prev = "previous run last seen at " + String(prevBeat.uptime) + " s: internal free " +
+                   String(prevBeat.heapInt / 1024) + " KB (largest " + String(prevBeat.largest / 1024) + " KB), PSRAM free " +
+                   String(prevBeat.psram / 1024) + " KB, doing: " + String(prevBeat.what);
+        boot = "---- machine: up " + String(millis() / 1000) + " s, restart reason " + String((int)esp_reset_reason()) +
+               ", free heap " + String(ESP.getFreeHeap() / 1024) + " KB; " + prev + "\n";
+    }
+    if (debugLogLines < 0) { // log.txt counted once per run, in PSRAM (never as one String: R7-13)
+        debugLogLines = 0;
+        const size_t n = fileSizeAt(DEBUG_LOG_PATH);
+        if (n) {
+            char *buf = static_cast<char *>(heap_caps_malloc(n + 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+            if (buf) {
+                const size_t got = readLogPart(DEBUG_LOG_PATH, buf, n);
+                debugLogLines = countNewlines(buf, got);
+                heap_caps_free(buf);
+            }
+        }
+        const String oldTmp = String(DEBUG_LOG_PATH) + ".tmp"; // the old cut-back's copy (before #206)
+        if (LittleFS.exists(oldTmp)) {
+            const size_t had = fileSizeAt(oldTmp.c_str());
+            if (LittleFS.remove(oldTmp))
+                webStorageFileChanged(had, 0);
+        }
+    }
+    File f = LittleFS.open(DEBUG_LOG_PATH, "a", true);
+    if (!f)
+        return;
+    const size_t sizeBefore = f.size();
+    size_t wrote = boot.length() ? f.print(boot) : 0;
+    wrote += f.write(reinterpret_cast<const uint8_t *>(data), len);
+    f.close();
+    webStorageFileChanged(sizeBefore, sizeBefore + wrote); // the free figure (REVIEW_980.md #5)
+    debugLogLines += countNewlines(boot.c_str(), boot.length()) + countNewlines(data, len);
+    if (debugLogLines < DEBUG_LOG_PART)
+        return;
+    // log.txt full: it becomes log.1.txt (the older one goes), a new log.txt starts next time (L1)
+    if (LittleFS.exists(DEBUG_LOG_OLD_PATH)) {
+        const size_t oldSize = fileSizeAt(DEBUG_LOG_OLD_PATH);
+        if (LittleFS.remove(DEBUG_LOG_OLD_PATH))
+            webStorageFileChanged(oldSize, 0);
+    }
+    if (LittleFS.rename(DEBUG_LOG_PATH, DEBUG_LOG_OLD_PATH)) {
+        debugLogLines = 0;
+    } else if (debugLogLines >= 2 * DEBUG_LOG_PART) {
+        // the rename keeps failing: log.txt starts again rather than grow without end
+        const size_t had = fileSizeAt(DEBUG_LOG_PATH);
+        if (LittleFS.remove(DEBUG_LOG_PATH)) {
+            webStorageFileChanged(had, 0);
+            debugLogLines = 0;
+        }
+    } // (else the next write tries the rename again)
+}
+
+// The waiting lines into the file (REVIEW_980.md #4): by the background task, once a second while
+// the log is ON (the same task as the storage walk, so never waiting for one, and nobody waits for
+// it), and before the log is read (GET /api/debug-log, so the newest lines are in it). One at a
+// time, so the lines keep their order.
+static std::mutex debugFlushMutex;
+static void flushDebugQueue() {
+    std::lock_guard<std::mutex> flushLock(debugFlushMutex);
+    PsramString lines;
+    size_t dropped;
+    {
+        std::lock_guard<std::mutex> lock(debugQueueMutex);
+        lines.swap(debugQueue);
+        dropped = debugQueueDropped;
+        debugQueueDropped = 0;
+    }
+    if ((lines.empty() && !dropped) || !debugOnNow())
+        return;
+    if (dropped) {
+        char note[130];
+        snprintf(note, sizeof note, "machine %lu.%03lu s: (%u log lines dropped here: more came than the log could keep up with)\n",
+                 millis() / 1000, millis() % 1000, (unsigned)dropped);
+        lines.insert(0, note);
+    }
+    appendDebugLog(lines.data(), lines.size()); // from its own buffer, never one String (R7-13)
+}
+
+// A line from the machine itself into the debug log, only while the switch is on (the owner: "if
+// i have switch then i want all logging"; OFF: nothing). Uptime first; the pages' lines carry their
+// own clock.
+// One machine line (only while the Debug log is ON), formatted on the caller's task: one 256 B
+// buffer. A task with under 1400 B of stack never used is left out (#205: the Bluetooth host task
+// has ~850 B spare, and a line costs ~0.6 KB here).
+static void dbgMachineV(const char *fmt, va_list ap) {
+    if (!debugOnNow()) // one read when OFF (L1)
+        return;
+    if (uxTaskGetStackHighWaterMark(nullptr) < 1400)
+        return;
+    char line[256];
+    const int head = snprintf(line, sizeof line, "machine %lu.%03lu s: ", millis() / 1000, millis() % 1000);
+    vsnprintf(line + head, sizeof line - head - 1, fmt, ap);
+    size_t n = strlen(line);
+    line[n++] = '\n';
+    queueDebug(line, n);
+}
+static void dbgMachine(const char *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    dbgMachineV(fmt, ap);
+    va_end(ap);
+}
+// for the rest of the firmware (core/debugLog.h, #205)
+void dlzDebugLine(const char *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    dbgMachineV(fmt, ap);
+    va_end(ap);
+}
+bool dlzDebugOn() { return debugOnNow(); }
+const char *dlzModeName(int mode) {
+    switch (mode) {
+    case MODE_STANDBY:
+        return "standby";
+    case MODE_BREW:
+        return "brew";
+    case MODE_STEAM:
+        return "steam";
+    case MODE_WATER:
+        return "water";
+    case MODE_GRIND:
+        return "grind";
+    case MODE_MANUAL:
+        return "manual";
+    default:
+        return "?";
     }
 }
 
@@ -1465,8 +2280,7 @@ static void migrateBuiltInThemes(Settings &settings) {
 // Background worker (user 2026-10-09): the theme list (3.4 s) and the video list (6.8 s) were
 // built on the main loop at start and after every theme or video change, which froze the status
 // stream to every page for ~10 s. They are built here now, with the storage count, so the main
-// loop only asks. It runs at start, when asked (storageChanged()), and every 15 minutes in standby.
-static Settings *bgSettings = nullptr;
+// loop only asks. It runs at start and every 15 minutes in standby (#177: no longer on each change).
 static volatile bool themesMigrated = false;
 // The saved lists (see THEMES_FILE): written on the background task, never over a newer edit.
 static void saveThemesFile() {
@@ -1482,8 +2296,9 @@ static void saveThemesFile() {
     const bool ok = writeListTmp(THEMES_FILE, text);
     std::lock_guard<std::mutex> lock(customListMutex); // edits delete the file under this lock
     const bool current = ok && seq == customPatchSeq && !customPatchBusy;
-    commitListTmp(THEMES_FILE, current);
+    commitListTmp(THEMES_FILE, current, themesFileOnDisk ? themesFileBytes : 0, ok ? text.length() : 0); // #222
     themesFileOnDisk = current;
+    themesFileBytes = current ? text.length() : 0;
 }
 
 static void saveVideosFile() {
@@ -1499,8 +2314,9 @@ static void saveVideosFile() {
     const bool ok = writeListTmp(VIDEOS_FILE, text);
     std::lock_guard<std::mutex> lock(videoListMutex);
     const bool current = ok && seq == videoEditSeq;
-    commitListTmp(VIDEOS_FILE, current);
+    commitListTmp(VIDEOS_FILE, current, videosFileOnDisk ? videosFileBytes : 0, ok ? text.length() : 0); // #222
     videosFileOnDisk = current;
+    videosFileBytes = current ? text.length() : 0;
 }
 
 static bool loadSavedThemes() {
@@ -1514,6 +2330,7 @@ static bool loadSavedThemes() {
     for (JsonObject t : doc.as<JsonArray>())
         tags.emplace_back(t["id"].as<String>(), t["tag"].as<String>());
     std::lock_guard<std::mutex> lock(customListMutex);
+    themesFileBytes = text.length(); // #222
     customListJson = std::move(text);
     customListTags.swap(tags);
     themesFileOnDisk = true;
@@ -1544,6 +2361,7 @@ static bool loadSavedVideos() {
     }
     std::lock_guard<std::mutex> lock(videoListMutex);
     videoEntries.swap(entries);
+    videosFileBytes = text.length(); // #222
     videoListJson = std::move(text);
     videosFileOnDisk = true;
     return true;
@@ -1584,8 +2402,10 @@ static bool checkSavedLists(bool themes, bool videos) {
                 customListTags.swap(tags);
                 changed = true;
                 if (themesFileOnDisk) { // out of date: gone before anything else is saved
-                    LittleFS.remove(THEMES_FILE);
+                    if (LittleFS.remove(THEMES_FILE))
+                        webStorageFileChanged(themesFileBytes, 0); // #222: its blocks are free
                     themesFileOnDisk = false;
+                    themesFileBytes = 0;
                 }
             }
         }
@@ -1613,8 +2433,10 @@ static bool checkSavedLists(bool themes, bool videos) {
                 videoListJson = json;
                 changed = true;
                 if (videosFileOnDisk) {
-                    LittleFS.remove(VIDEOS_FILE);
+                    if (LittleFS.remove(VIDEOS_FILE))
+                        webStorageFileChanged(videosFileBytes, 0); // #222: its blocks are free
                     videosFileOnDisk = false;
+                    videosFileBytes = 0;
                 }
             }
         }
@@ -1760,6 +2582,14 @@ static void fillSmallPictures(bool listsSettled) {
             f.close();
         (pic.why == SmallPicture::Loaded ? loaded : failed)++;
         std::lock_guard<std::mutex> lock(smallPicturesMutex);
+        // an upload put this picture while the file was being read (REVIEW_980.md #3): keep that newer
+        // copy; any other entry is replaced with its bytes taken off first, so they count once
+        const auto had = smallPictures.find(w.first);
+        if (had != smallPictures.end()) {
+            if (had->second.fromUpload && had->second.bytes)
+                continue;
+            smallPicturesBytes -= had->second.len;
+        }
         smallPicturesBytes += pic.len;
         smallPictures[w.first] = std::move(pic);
     }
@@ -1795,11 +2625,13 @@ static void backgroundWork() {
     if (!customListValid) {
         const bool again = customListReady;
         buildCustomList();
+        flushDebugQueue(); // the log's waiting lines between the long steps too (REVIEW_980.md R7-3)
         customListReady = true;
         if (again)
             markChanged(CHANGED_THEMES); // a change, not the first read at start
     }
     patchCustomList(); // a theme saved or deleted: only its entry
+    flushDebugQueue();
     if (!themesMigrated && bgSettings != nullptr) {
         migrateBuiltInThemes(*bgSettings);
         themesMigrated = true;
@@ -1807,6 +2639,7 @@ static void backgroundWork() {
     if (!videoListValid && bgSettings != nullptr) {
         const bool again = videoListReady;
         buildVideoList(*bgSettings);
+        flushDebugQueue();
         videoListReady = true;
         if (again)
             markChanged(CHANGED_VIDEOS);
@@ -1836,12 +2669,28 @@ static void backgroundWork() {
         storageCountDue = true;
     if (storageCountDue) {
         storageCountDue = false;
+        flushDebugQueue(); // out before the ~5 s walk holds the storage (R7-3)
         storageWalking = true;
+        const bool hadEstimate = storageFreeAt != 0;
+        const size_t estimate = storageFreeCache;
+        const unsigned long walkStart = millis();
         const size_t total = LittleFS.totalBytes();
-        storageFreeCache = total - LittleFS.usedBytes();
-        storageTotalCache = total;
-        storageFreeAt = millis() | 1;
+        const size_t used = LittleFS.usedBytes();
+        {
+            std::lock_guard<std::mutex> lock(storageFreeMutex);
+            storageFreeCache = total - used;
+            storageTotalCache = total;
+            storageFreeAt = millis() | 1;
+        }
         storageWalking = false;
+        // the estimate against the count (#205: checks the free-figure counting by itself)
+        if (hadEstimate)
+            dbgMachine("STORAGE walk: %u KB free (the estimate said %u KB: off by %ld KB), %lu ms",
+                       (unsigned)((total - used) / 1024), (unsigned)(estimate / 1024),
+                       (static_cast<long>(estimate) - static_cast<long>(total - used)) / 1024, millis() - walkStart);
+        else
+            dbgMachine("STORAGE walk: %u KB free of %u KB, %lu ms", (unsigned)((total - used) / 1024),
+                       (unsigned)(total / 1024), millis() - walkStart);
         if (writeListTmp(STORAGE_FILE, "{\"free\":" + String((uint32_t)storageFreeCache) + ",\"total\":" +
                                            String((uint32_t)storageTotalCache) + "}"))
             commitListTmp(STORAGE_FILE, true);
@@ -1849,15 +2698,105 @@ static void backgroundWork() {
     // last: small pictures into PSRAM, after any list work of this pass (2026-10-20)
     fillSmallPictures(!checkThemes && !checkVideos);
 }
+// The tasks /api/diagnostics shows (their stack never used) and the health line watches.
+static const char *const DIAG_TASK_NAMES[] = {
+    "loopTask", "async_tcp", "Controller::loopLogic", "GaggiMateController", "GaggiMateServer",
+    "BLEScaleTask", "GmDispatch", "ShotHistoryPlugin::loop", "Settings::loop", "Heater::loop",
+    "DimmedPump::loop", "ADSAdc::loop", "DigitalInput::loop", "Max31865Thermocouple::monitor",
+    "WebBackground", "nimble_host", "tiT", "wifi", "esp_timer", "sys_evt", "arduino_events",
+    "ipc0", "ipc1", "IDLE"};
+static uint32_t taskStackSpare(const char *name) {
+    // Task names are kept to 15 characters, and xTaskGetHandle() asserts (restarts the machine) on a
+    // longer one: look up the stored, shortened name.
+    char shortName[configMAX_TASK_NAME_LEN] = {};
+    strncpy(shortName, name, configMAX_TASK_NAME_LEN - 1);
+    TaskHandle_t h = xTaskGetHandle(shortName);
+    return h != nullptr ? (uint32_t)uxTaskGetStackHighWaterMark(h) : UINT32_MAX;
+}
+// While the Debug log is ON (#205), on this background task (nothing else does the work): Wi-Fi and
+// the scale coming and going, and every 15 minutes a health line (memory, the task with the least
+// stack spare, the Wi-Fi signal) to see a leak or a squeeze coming.
+static void debugWatch() {
+    static bool known = false, wifiWas = false, scaleWas = false;
+    static unsigned long wifiLostAt = 0, lastHealth = 0;
+    if (debugState != 1) {
+        // OFF: started fresh when it comes back (REVIEW_980.md L2: changes from the OFF time were
+        // logged as new, and the health line waited 15 minutes)
+        known = false;
+        lastHealth = 0;
+        return;
+    }
+    const bool wifi = WiFi.isConnected();
+    const bool scaleOn = BLEScales.isConnected();
+    if (!known) {
+        known = true;
+        wifiWas = wifi;
+        scaleWas = scaleOn;
+    }
+    if (wifi != wifiWas) {
+        wifiWas = wifi;
+        if (!wifi) {
+            wifiLostAt = millis();
+            dbgMachine("WIFI lost");
+        } else {
+            dbgMachine("WIFI back after %lu s, signal %d dBm", (millis() - wifiLostAt) / 1000, (int)WiFi.RSSI());
+        }
+    }
+    if (scaleOn != scaleWas) {
+        scaleWas = scaleOn;
+        if (scaleOn)
+            dbgMachine("SCALE connected: %s (signal %d dBm)", BLEScales.getName().c_str(), BLEScales.getRSSI());
+        else
+            dbgMachine("SCALE lost");
+    }
+    if (lastHealth == 0 || millis() - lastHealth >= 15UL * 60 * 1000) {
+        lastHealth = millis() | 1;
+        const char *lowName = "?";
+        uint32_t low = UINT32_MAX;
+        for (const char *n : DIAG_TASK_NAMES) {
+            if (!strcmp(n, "ipc0") || !strcmp(n, "ipc1") || !strcmp(n, "IDLE"))
+                continue; // tiny by design, always lowest
+            const uint32_t spare = taskStackSpare(n);
+            if (spare < low) {
+                low = spare;
+                lowName = n;
+            }
+        }
+        dbgMachine("HEALTH up %lu s: fast memory %u KB free (largest %u, lowest ever %u), PSRAM %u KB free; least "
+                   "stack spare %s %u B; Wi-Fi %d dBm",
+                   millis() / 1000, (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
+                   (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) / 1024),
+                   (unsigned)(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL) / 1024),
+                   (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024), lowName, (unsigned)low,
+                   wifi ? (int)WiFi.RSSI() : 0);
+    }
+}
 static void storageCountLoop(void *) {
     for (;;) {
+        const uint32_t wakes = backgroundWakes.load();
         backgroundWork();
+        debugUntil(true); // the Debug log's 24 h (#180) and its lines (#4), on this task
+        flushDebugQueue();
         // in standby, wake right when the timed walk is due (build 956), so the countdown shown is exact
         uint32_t wait = 5UL * 60 * 1000;
         const int32_t due = nextWalkSeconds();
         if (due >= 0 && (uint32_t)due * 1000 < wait)
             wait = (uint32_t)due * 1000 + 50;
-        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(wait));
+        // the next pass comes at that time or with a backgroundWake(); while the Debug log is ON
+        // this task also wakes once a second in between, for the log alone (REVIEW_980.md #4)
+        const unsigned long from = millis();
+        for (;;) {
+            const uint32_t spent = millis() - from;
+            if (spent >= wait || backgroundWakes.load() != wakes)
+                break;
+            uint32_t step = wait - spent;
+            if (debugState != 0 && step > 500)
+                step = 500; // the Debug log ON: its lines out every 0.5 s (R7-3: was 1 s)
+            ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(step));
+            debugUntil(true);
+            debugWatch();
+            flushDebugQueue();
+        }
     }
 }
 static void startStorageCount(Settings &settings) {
@@ -1886,9 +2825,18 @@ static void serveVideoLibrary(AsyncWebServer &server, Controller *controller) {
             std::lock_guard<std::mutex> lock(videoListMutex);
             videos = videoListJson;
         }
-        const String out = "{\"videos\":" + videos + ",\"used\":" + String((uint32_t)videoBytesUsed()) +
-                           ",\"budget\":" + String((uint32_t)VIDEO_BUDGET_BYTES) +
-                           ",\"free\":" + String((uint32_t)storageFreeBytes()) + "}";
+        // room for all of it first, so adding the parts never grows it past 64 KB (serializeList)
+        String out;
+        out.reserve(videos.length() + 96);
+        out += "{\"videos\":";
+        out += videos;
+        out += ",\"used\":";
+        out += String((uint32_t)videoBytesUsed());
+        out += ",\"budget\":";
+        out += String((uint32_t)VIDEO_BUDGET_BYTES);
+        out += ",\"free\":";
+        out += String((uint32_t)storageFreeBytes());
+        out += "}";
         sendNoStore(request, out);
     });
     server.on("/vid/*", HTTP_GET, [](AsyncWebServerRequest *request) {
@@ -1945,8 +2893,16 @@ static void serveVideoLibrary(AsyncWebServer &server, Controller *controller) {
                 videoUploadLeft = used < VIDEO_BUDGET_BYTES ? VIDEO_BUDGET_BYTES - used : 0;
                 videoUploadFailed = !isVideoId(id) ||
                                     storageFreeBytes() < CUSTOM_MIN_FREE_BYTES;
+                {
+                    const size_t f = storageFreeBytes();
+                    videoUploadRoom = f > CUSTOM_MIN_FREE_BYTES ? f - CUSTOM_MIN_FREE_BYTES : 0;
+                }
                 videoUploadDir = videoUploadFailed ? String() : "/vid/" + id;
                 if (!videoUploadFailed) {
+                    {
+                        std::lock_guard<std::mutex> lock(pendingSwapMutex);
+                        cancelRemoveLocked(videoUploadDir); // the video comes back (R4-1)
+                    }
                     LittleFS.mkdir("/vid");
                     LittleFS.mkdir(videoUploadDir);
                     videoUpload = LittleFS.open(videoUploadDir + "/" + videoUploadPart + ".tmp", "w", true);
@@ -1955,7 +2911,9 @@ static void serveVideoLibrary(AsyncWebServer &server, Controller *controller) {
             }
             if (!videoUploadFailed && len) {
                 const size_t limit = videoUploadPart == "video" ? videoUploadLeft : VIDEO_STILL_MAX_BYTES;
-                if (index + len > limit) {
+                if (index + len > videoUploadRoom) {
+                    videoUploadFailed = true; // it would leave under 1 MB free
+                } else if (index + len > limit) {
                     videoUploadFailed = true;
                     videoUploadOverBudget = videoUploadPart == "video";
                 } else {
@@ -1971,9 +2929,47 @@ static void serveVideoLibrary(AsyncWebServer &server, Controller *controller) {
                         LittleFS.remove(tmp);
                 } else {
                     const String dest = videoUploadDir + "/" + videoUploadPart;
-                    LittleFS.remove(dest);
-                    videoUploadFailed = !LittleFS.rename(tmp, dest);
-                    storageChanged();
+                    // the free figure moves by the sizes, no walk (#177: each video part walked the
+                    // whole storage, ~5 s, 36 times in a restore of 18 videos)
+                    size_t old = 0;
+                    const bool hadOld = LittleFS.exists(dest);
+                    if (hadOld) {
+                        File o = LittleFS.open(dest, "r");
+                        if (o) {
+                            old = o.size();
+                            o.close();
+                        }
+                    }
+                    // Never both gone (REVIEW_980.md #1): the old file was removed first, and when the
+                    // rename then failed (the video being streamed: EBUSY) the new one was deleted
+                    // too. Now the old one is moved aside first; if that fails (in use) it stays as
+                    // it was and the upload answers 400 (a restore tries again, #176); if the new one
+                    // then can't take its place, the old one is put back.
+                    bool ok;
+                    errno = 0;
+                    if (!hadOld) {
+                        ok = LittleFS.rename(tmp, dest);
+                    } else {
+                        const String aside = dest + ".old";
+                        LittleFS.remove(aside);
+                        if (!LittleFS.rename(dest, aside)) {
+                            ok = false; // in use: the old one stays
+                        } else if (LittleFS.rename(tmp, dest)) {
+                            ok = true;
+                            LittleFS.remove(aside);
+                        } else {
+                            LittleFS.rename(aside, dest); // the old one back
+                            ok = false;
+                        }
+                    }
+                    if (!ok) {
+                        const int err = errno;
+                        LittleFS.remove(tmp);
+                        dbgMachine("VIDEO %s not replaced (errno %d %s): the old one kept", dest.c_str(), err,
+                                   strerror(err));
+                    }
+                    videoUploadFailed = !ok;
+                    storageMoved(ok && hadOld ? storageBlocks(old) : 0, ok ? index + len : 0);
                     if (!videoUploadFailed) {
                         const String tag = "\"" + String(millis()) + "-" + String((unsigned)(index + len)) + "\"";
                         writeTextFile(videoUploadDir + "/tag", tag);
@@ -2033,8 +3029,8 @@ static void serveVideoLibrary(AsyncWebServer &server, Controller *controller) {
             request->send(400, "application/json", "{\"success\":false}");
             return;
         }
-        removeTree("/vid/" + id);
-        storageChanged();
+        storageMoved(removeTree("/vid/" + id), 0); // by size, no walk (#177)
+        queueRemove("/vid/" + id);                  // a file still busy: finished by the loop (R4-1)
         editVideo(id, false, true, true, [](VideoEntry &) { return false; });
         Settings &settings = controller->getSettings();
         if (settings.getBrewVideo() == id) {
@@ -2044,6 +3040,129 @@ static void serveVideoLibrary(AsyncWebServer &server, Controller *controller) {
         }
         request->send(200, "application/json", "{\"success\":true}");
     });
+
+    server.on("/api/effects", HTTP_GET, [](AsyncWebServerRequest *request) {
+        if (!fxCacheFill()) {
+            request->send(503, "application/json", "{\"busy\":true}"); // the page asks again (busyFetch.js)
+            return;
+        }
+        const std::shared_ptr<char> data = fxCache; // kept alive while sent, even if a save replaces it meanwhile
+        const size_t n = data ? fxCacheLen : 0;
+        AsyncWebServerResponse *resp =
+            n ? request->beginResponse("application/json", n,
+                                       [data, n](uint8_t *out, size_t maxLen, size_t index) -> size_t {
+                                           if (index >= n)
+                                               return 0;
+                                           const size_t k = std::min(maxLen, n - index);
+                                           memcpy(out, data.get() + index, k);
+                                           return k;
+                                       })
+              : request->beginResponse(200, "application/json", "{\"effects\":[]}");
+        resp->addHeader("Cache-Control", "no-store");
+        resp->addHeader("X-Fx-Version", String(fxVer()));
+        request->send(resp);
+    });
+    server.on(
+        "/api/effects", HTTP_POST,
+        [](AsyncWebServerRequest *request) {
+            // the answer the upload left (none: no file in the request)
+            const uint8_t r = request->_tempObject ? *static_cast<uint8_t *>(request->_tempObject) : FX_FAILED;
+            static const int codes[] = {200, 400, 409, 413};
+            static const char *const bodies[] = {"{\"success\":true}", "{\"success\":false}",
+                                                 "{\"success\":false,\"error\":\"again\"}",
+                                                 "{\"success\":false,\"error\":\"room\"}"};
+            AsyncWebServerResponse *resp = request->beginResponse(codes[r], "application/json", bodies[r]);
+            resp->addHeader("X-Fx-Version", String(fxVer()));
+            request->send(resp);
+        },
+        [](AsyncWebServerRequest *request, String filename, size_t index, uint8_t *data, size_t len, bool final) {
+            if (index == 0) {
+                if (fxUploadBy && millis() - fxUploadAt > 30000)
+                    fxUploadDrop(); // one quiet for 30 s (its request gone without a word): its slot freed
+                const uint32_t base = request->hasArg("base") ? strtoul(request->arg("base").c_str(), nullptr, 10) : 0;
+                // another save is on (B2), a storage walk is on (B14), the list isn't read yet, or this one was
+                // made from an older list (B3): 409, and the page reads again and redoes its change
+                if (fxUploadBy || storageWalking || !fxCacheFill() || base != fxVer()) {
+                    fxResult(request, FX_AGAIN);
+                    return;
+                }
+                fxUploadBuf = static_cast<char *>(heap_caps_malloc(FX_FILE_MAX, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+                if (!fxUploadBuf) {
+                    fxResult(request, FX_FAILED);
+                    return;
+                }
+                fxUploadBy = request;
+                fxUploadTooBig = false;
+                request->onDisconnect([request]() { // cut off mid-way: the slot and its bytes freed (B5)
+                    if (fxUploadBy == request)
+                        fxUploadDrop();
+                });
+            }
+            if (fxUploadBy != request)
+                return; // refused at its start
+            fxUploadAt = millis();
+            if (index + len > FX_FILE_MAX)
+                fxUploadTooBig = true;
+            else if (len)
+                memcpy(fxUploadBuf + index, data, len);
+            if (!final)
+                return;
+            const size_t n = index + len;
+            uint8_t result = FX_OK;
+            bool ok = false;
+            if (fxUploadTooBig) {
+                result = FX_NO_ROOM;
+            } else if (!fxValid(fxUploadBuf, n)) {
+                result = FX_FAILED; // an empty, foreign or broken list never replaces the list (B1, B15)
+            } else {
+                const bool hadOld = LittleFS.exists("/fx.json");
+                const size_t old = hadOld ? fileSize("/fx.json") : 0;
+                // room for the new list (the old one stays until the swap) plus 64 KB kept for shots, or 4 KB when
+                // the list is not growing: a delete always goes through (B12; not the videos' 1 MB rule)
+                if (storageFreeBytes() < n + (n > old ? 64 * 1024 : 4 * 1024)) {
+                    result = FX_NO_ROOM;
+                } else {
+                    File t = LittleFS.open("/fx.json.tmp", "w", true);
+                    ok = t && t.write(reinterpret_cast<const uint8_t *>(fxUploadBuf), n) == n;
+                    if (t)
+                        t.close();
+                    // the old list aside first, so a failed swap never loses both (as the videos, REVIEW_980.md #1)
+                    if (ok && !hadOld) {
+                        ok = LittleFS.rename("/fx.json.tmp", "/fx.json");
+                    } else if (ok) {
+                        LittleFS.remove("/fx.json.old");
+                        if (!LittleFS.rename("/fx.json", "/fx.json.old")) {
+                            ok = false;
+                        } else if (LittleFS.rename("/fx.json.tmp", "/fx.json")) {
+                            LittleFS.remove("/fx.json.old");
+                        } else {
+                            LittleFS.rename("/fx.json.old", "/fx.json"); // the old one back
+                            ok = false;
+                        }
+                    }
+                    if (!ok)
+                        LittleFS.remove("/fx.json.tmp");
+                    result = ok ? FX_OK : FX_FAILED;
+                    if (ok) {
+                        // the new list in memory: an exact-size copy (the 256 KB buffer goes below)
+                        char *keep = static_cast<char *>(heap_caps_malloc(n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+                        if (keep) {
+                            memcpy(keep, fxUploadBuf, n);
+                            fxCache.reset(keep, [](char *ptr) { heap_caps_free(ptr); });
+                            fxCacheLen = n;
+                        } else {
+                            fxCacheReady = false; // read from the file at the next read
+                        }
+                        fxVersion = fxVer() + 1;
+                        webStorageFileChanged(old, n);  // the free figure (REVIEW_980.md #5)
+                        markChanged(CHANGED_VIDEOS);    // every page reads the BREW art again (themeManager.js)
+                    }
+                }
+            }
+            fxUploadDrop();
+            fxResult(request, result);
+            dbgMachine("EFFECTS %s (%u B)", ok ? "saved" : "NOT saved: the old list kept", (unsigned)n);
+        });
 }
 
 // Restart a moment later, so the answer to the current request reaches the page
@@ -2162,7 +3281,113 @@ void WebUIPlugin::setup(Controller *_controller, PluginManager *_pluginManager) 
     setupServer();
 }
 
+// The waiting swaps (#173): each tried every 0.5 s; after 60 s still busy, the new picture is dropped.
+static void runPendingSwaps() {
+    // Tried under the swaps' lock (REVIEW_980.md #2): a swap taken out to be tried could not be
+    // dropped by a newer upload of the same file, and its retry could rename or delete that newer
+    // upload's .tmp. The lines are logged after the lock (#4).
+    std::vector<String> notes;
+    {
+        std::lock_guard<std::mutex> lock(pendingSwapMutex);
+        if (pendingSwaps.empty() && pendingRemoves.empty())
+            return; // nothing waiting (the deletes below too: R4-1)
+        for (auto it = pendingSwaps.begin(); it != pendingSwaps.end();) {
+            PendingSwap &w = *it;
+            if (static_cast<long>(millis() - w.next) < 0) {
+                ++it;
+                continue;
+            }
+            LittleFS.remove(w.dest);
+            errno = 0;
+            if (LittleFS.rename(w.tmp, w.dest)) {
+                const String tag = writeCustomTag(w.id, w.size);
+                if (w.dest.endsWith("/thumb.webp") && w.size <= SMALL_PICTURE_MAX) {
+                    File f = LittleFS.open(w.dest, "r");
+                    if (f) {
+                        auto *buf = static_cast<uint8_t *>(heap_caps_malloc(w.size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+                        if (buf && f.read(buf, w.size) == w.size)
+                            putSmallPicture(w.dest, tag, buf, w.size);
+                        if (buf)
+                            heap_caps_free(buf);
+                        f.close();
+                    }
+                }
+                storageMoved(storageBlocks(w.old), 0); // the new one's room was taken when it began to wait (#5)
+                customThemeChanged(w.id);
+                notes.push_back("UPLOAD " + w.dest + " swapped in after " + String(millis() - w.since) + " ms");
+                it = pendingSwaps.erase(it);
+            } else if (millis() - w.since > 60000) {
+                const int err = errno;
+                LittleFS.remove(w.tmp);
+                storageMoved(storageBlocks(w.size), 0); // the waiting .tmp is gone (#5)
+                notes.push_back("UPLOAD " + w.dest + " still busy after 60 s (errno " + String(err) +
+                                "): the new picture dropped");
+                it = pendingSwaps.erase(it);
+            } else {
+                w.next = millis() + 500;
+                ++it;
+            }
+        }
+    }
+    {
+        // the deletes still waiting for a busy file (R4-1)
+        std::lock_guard<std::mutex> lock(pendingSwapMutex);
+        for (auto it = pendingRemoves.begin(); it != pendingRemoves.end();) {
+            const unsigned long now = millis();
+            if (static_cast<long>(now - it->next) < 0) {
+                ++it;
+                continue;
+            }
+            const size_t freed = removeTree(it->dir);
+            if (freed)
+                storageMoved(freed, 0);
+            if (!LittleFS.exists(it->dir)) {
+                notes.push_back("DELETE " + it->dir + " finished after " + String(millis() - it->since) + " ms");
+                if (it->dir.startsWith("/ct/"))
+                    customThemeChanged(it->dir.substring(4)); // its list entry checked again
+                it = pendingRemoves.erase(it);
+            } else if (now - it->since > 10UL * 60 * 1000) {
+                notes.push_back("DELETE " + it->dir + " still busy after 10 min: left as it is");
+                it = pendingRemoves.erase(it);
+            } else {
+                it->next = millis() + (now - it->since > 60000 ? 5000 : 500);
+                ++it;
+            }
+        }
+    }
+    for (const auto &n : notes)
+        dbgMachine("%s", n.c_str());
+}
+
+// Once a second: the machine's state into RTC memory (#173), read back after a restart.
+static void beat() {
+    static unsigned long last = 0;
+    checkPrevBeat();
+    const unsigned long now = millis();
+    if (now - last < 1000)
+        return;
+    last = now;
+    lastBeat.uptime = now / 1000;
+    lastBeat.heapInt = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+    lastBeat.largest = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL);
+    lastBeat.psram = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
+    memcpy(lastBeat.what, beatWhat, sizeof lastBeat.what);
+    lastBeat.magic = BEAT_MAGIC;
+}
+
 void WebUIPlugin::loop() {
+    beat();
+    // The Debug log's 24 h (#180) and its waiting lines (#4) are the background task's, once a
+    // second while it is ON (storageCountLoop): here only until that task runs.
+    if (storageCountTask == nullptr) {
+        static unsigned long lastDebugCheck = 0;
+        if (millis() - lastDebugCheck >= 1000) {
+            lastDebugCheck = millis();
+            debugUntil(true);
+            flushDebugQueue();
+        }
+    }
+    runPendingSwaps();
     // first, before any early return: kept right while the server is down too (build 953)
     const bool standby = controller->getMode() == MODE_STANDBY;
     if (standby && !machineInStandby) {
@@ -2184,8 +3409,10 @@ void WebUIPlugin::loop() {
     }
     // The theme and video lists are built by the background worker; here we only ask.
     startStorageCount(controller->getSettings());
+    // a list to (re)build: wake the background task for it, without a storage walk (#177: this asked
+    // for a walk on every pass while a list was out of date, dozens in a restore)
     if (!customListValid || !videoListValid || !themesMigrated)
-        storageChanged();
+        backgroundWake();
     // after the lists are rebuilt, so a page that asks again gets the new ones
     if (const uint8_t changed = __atomic_exchange_n(&changedBits, 0, __ATOMIC_SEQ_CST); changed && !ws.getClients().empty()) {
         JsonDocument doc;
@@ -2203,6 +3430,9 @@ void WebUIPlugin::loop() {
             Settings &s = controller->getSettings();
             doc["holidayMode"] = s.getHolidayMode();
             doc["keepTheme"] = s.isKeepTheme();
+            doc["randomTheme"] = s.isRandomTheme();
+            doc["plainPage"] = s.isPlainPage(); // Old style dashboard
+            doc["pickDay"] = themePickDay;
         }
         ws.textAll(toWsBuffer(doc));
         reqLogAdd(0, "-- changed sent"); // marker in the request log
@@ -2255,6 +3485,7 @@ void WebUIPlugin::loop() {
         statusDoc["bt"] =
             controller->isVolumetricAvailable() && controller->getProfileManager()->getSelectedProfile().isVolumetric() ? 1 : 0;
         statusDoc["btd"] = profileManager->getSelectedProfile().getTotalDuration();
+        statusDoc["br"] = controller->getBrewRefusedSeq(); // #223: BREW refused (weight only, no scale)
         statusDoc["led"] = controller->getSystemInfo().capabilities.ledControl;
         statusDoc["gtd"] = controller->getTargetGrindDuration();
         statusDoc["gtv"] = controller->getSettings().getTargetGrindVolume();
@@ -2304,6 +3535,15 @@ void WebUIPlugin::loop() {
         if (process != nullptr) {
             auto pObj = statusDoc["process"].to<JsonObject>();
             pObj["a"] = controller->isActive() ? 1 : 0;
+            // What runs (or ran last): a shot (Manual too), a flush, the machine's own steam process,
+            // hot water or a grind. Template V2's panel tells a shot from a flush by it.
+            const int type = process->getType();
+            const bool flush = type == MODE_BREW && static_cast<BrewProcess *>(process)->isFlush;
+            pObj["k"] = flush                ? "flush"
+                        : type == MODE_STEAM ? "steam"
+                        : type == MODE_WATER ? "water"
+                        : type == MODE_GRIND ? "grind"
+                                             : "shot";
             statusDoc["pkr"] = controller->getCurrentPuckResistance();
             statusDoc["pf"] = controller->getCurrentPuckFlow();
             statusDoc["tf"] = controller->getTargetFlow();
@@ -2312,8 +3552,13 @@ void WebUIPlugin::loop() {
                 unsigned long ts = brew->isActive() && controller->isActive() ? millis() : brew->finished;
                 pObj["s"] = brew->currentPhase.phase == PhaseType::PHASE_TYPE_BREW ? "brew" : "infusion";
                 pObj["l"] = brew->isActive() ? brew->currentPhase.name.c_str() : "Finished";
+                pObj["pi"] = brew->phaseIndex; // which step, for two steps of one name (REVIEW_980.md R6-10)
                 pObj["e"] = ts - brew->processStarted;
-                const bool isVolumetric = brew->target == ProcessTarget::VOLUMETRIC && brew->currentPhase.hasVolumetricTarget() &&
+                if (brew->lastExitReason == PhaseExitReason::SCALE_LOST) // #223: why a weight-only shot stopped
+                    pObj["r"] = "scale";
+                else if (brew->lastExitReason == PhaseExitReason::NO_WEIGHT_RISE)
+                    pObj["r"] = "norise";
+                const bool isVolumetric = brew->target == ProcessTarget::VOLUMETRIC && brew->currentPhase.countsWeight() &&
                                           controller->isVolumetricAvailable();
                 pObj["tt"] = isVolumetric ? "volumetric" : "time";
                 if (isVolumetric) {
@@ -2331,6 +3576,8 @@ void WebUIPlugin::loop() {
                 pObj["s"] = "manual";
                 pObj["l"] = manual->isActive() ? "Manual" : "Finished";
                 pObj["e"] = manual->getElapsed();
+                if (manual->getExitReason() == PhaseExitReason::SCALE_LOST) // 985: why a STOP AT shot stopped
+                    pObj["r"] = "scale";
                 const bool hasTarget = manual->getWeightTarget() > 0.0;
                 pObj["tt"] = hasTarget ? "volumetric" : "time";
                 pObj["pt"] = hasTarget ? manual->getWeightTarget() : 0;
@@ -2445,6 +3692,20 @@ void WebUIPlugin::serveWebAsset(AsyncWebServerRequest *request) {
         request->send(404, "text/plain", "Not found");
         return;
     }
+    // The built-in splash picture had no version tag, so a browser with the splash on downloaded all of it on every
+    // load (2026-11-24, the owner: "go"). Its tag comes from its own bytes (worked out once): a repeat ask with that
+    // tag is answered "unchanged" (304) with nothing to send, and a new picture in a new build gets a new tag.
+    String tag;
+    if (path == "/splash.webp") {
+        static String splashTag;
+        if (splashTag.isEmpty())
+            splashTag = "\"s" + String(esp_rom_crc32_le(0, gWebUiBlobStart + asset->offset, asset->length), HEX) + "\"";
+        tag = splashTag;
+        if (request->hasHeader("If-None-Match") && request->header("If-None-Match") == tag) {
+            request->send(304);
+            return;
+        }
+    }
 
     // Serve straight from the memory-mapped flash blob — no copy into RAM, no
     // filesystem read. AsyncProgmemResponse streams from the pointer in chunks.
@@ -2479,6 +3740,8 @@ void WebUIPlugin::serveWebAsset(AsyncWebServerRequest *request) {
     } else {
         response->addHeader("Cache-Control", "no-cache");
     }
+    if (tag.length())
+        response->addHeader("ETag", tag);
     request->send(response);
 }
 
@@ -2776,21 +4039,11 @@ void WebUIPlugin::setupServer() {
         {
             // Memory map (user 2026-10-09: free fast memory ran low). Per task: the part of its
             // reserved stack never used since start. Plus fast-memory totals and the big PSRAM.
-            static const char *const names[] = {
-                "loopTask", "async_tcp", "Controller::loopLogic", "GaggiMateController", "GaggiMateServer",
-                "BLEScaleTask", "GmDispatch", "ShotHistoryPlugin::loop", "Settings::loop", "Heater::loop",
-                "DimmedPump::loop", "ADSAdc::loop", "DigitalInput::loop", "Max31865Thermocouple::monitor",
-                "WebBackground", "nimble_host", "tiT", "wifi", "esp_timer", "sys_evt", "arduino_events",
-                "ipc0", "ipc1", "IDLE"};
             JsonObject tasks = doc["taskStackFree"].to<JsonObject>();
-            for (const char *n : names) {
-                // Task names are kept to 15 characters, and xTaskGetHandle() asserts (restarts the
-                // machine) on a longer one: look up the stored, shortened name.
-                char shortName[configMAX_TASK_NAME_LEN] = {};
-                strncpy(shortName, n, configMAX_TASK_NAME_LEN - 1);
-                TaskHandle_t h = xTaskGetHandle(shortName);
-                if (h != nullptr)
-                    tasks[n] = (uint32_t)uxTaskGetStackHighWaterMark(h);
+            for (const char *n : DIAG_TASK_NAMES) {
+                const uint32_t spare = taskStackSpare(n);
+                if (spare != UINT32_MAX)
+                    tasks[n] = spare;
             }
             JsonObject mem = doc["mem"].to<JsonObject>();
             mem["internalFree"] = (uint32_t)heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
@@ -2942,6 +4195,47 @@ void WebUIPlugin::setupServer() {
     // Page timing notes (PAGE lines) were removed in build 967 (2026-10-22); an older page that
     // still sends one gets a plain 204.
     server.on("/api/log-note", HTTP_POST, [](AsyncWebServerRequest *request) { request->send(204); });
+    // Debug log (#164): the newest 500 lines; the pages' batches; the switch (until=<ms>, 0 = off)
+    // and clear=1.
+    server.on("/api/debug-log", HTTP_GET, [](AsyncWebServerRequest *request) {
+        flushDebugQueue(); // the lines still waiting first (#4)
+        // sent from a PSRAM copy (REVIEW_980.md R7-13: as one String it came back as a scrap past 64 KB)
+        size_t n = 0;
+        char *raw;
+        {
+            std::lock_guard<std::mutex> lock(debugLogMutex);
+            raw = readDebugLogFile(&n);
+        }
+        std::shared_ptr<char> data(raw, [](char *ptr) { heap_caps_free(ptr); });
+        AsyncWebServerResponse *resp =
+            request->beginResponse("text/plain", n, [data, n](uint8_t *out, size_t maxLen, size_t index) -> size_t {
+                if (!data || index >= n)
+                    return 0;
+                const size_t k = std::min(maxLen, n - index);
+                memcpy(out, data.get() + index, k);
+                return k;
+            });
+        resp->addHeader("Cache-Control", "no-store");
+        request->send(resp);
+    });
+    server.on("/api/debug-log", HTTP_POST, [](AsyncWebServerRequest *request) {
+        if (debugOnNow() && request->hasArg("lines")) {
+            const String lines = request->arg("lines");
+            // one page's batch at most DEBUG_BATCH_MAX (its newest lines), as before (R7-3)
+            const size_t from = lines.length() > DEBUG_BATCH_MAX ? lines.length() - DEBUG_BATCH_MAX : 0;
+            queueDebug(lines.c_str() + from, lines.length() - from); // written by the background task (#4)
+        }
+        request->send(204);
+    });
+    server.on("/api/debug-log-set", HTTP_POST, [](AsyncWebServerRequest *request) {
+        if (request->hasArg("clear"))
+            clearDebugLog();
+        if (request->hasArg("until")) {
+            setDebugUntil(request->arg("until").toDouble());
+            markChanged(CHANGED_SETTINGS); // every open page hears the switch at once
+        }
+        request->send(204);
+    });
     server.on("/api/core-dump", HTTP_GET, [this](AsyncWebServerRequest *request) { handleCoreDumpDownload(request); });
     // The web UI is embedded in firmware flash and served from the memory-mapped blob (see serveWebAsset). It is no
     // longer in LittleFS, so OTA never touches the partition holding profiles/shots. The catch-all onNotFound handles
@@ -3152,6 +4446,8 @@ void WebUIPlugin::handleWebSocketData(AsyncWebSocket *server, AsyncWebSocketClie
                 } else if (msgType == "req:change-mode") {
                     if (doc["mode"].is<uint8_t>()) {
                         auto mode = doc["mode"].as<uint8_t>();
+                        if (dlzDebugOn()) // its IP made only when the log is ON (L4)
+                            dbgMachine("PAGE asks for %s (%s)", dlzModeName(mode), client->remoteIP().toString().c_str());
                         controller->deactivate();
                         controller->clear();
                         controller->setMode(mode);
@@ -3183,12 +4479,25 @@ void WebUIPlugin::handleWebSocketData(AsyncWebSocket *server, AsyncWebSocketClie
                     const bool modeOk = !mode.isEmpty() && isThemeName(mode);
                     const bool hasKeep = doc["keepTheme"].is<bool>();
                     const bool keep = doc["keepTheme"] | false;
-                    if (modeOk || hasKeep) {
+                    const bool hasRandom = doc["randomTheme"].is<bool>(); // Random daily (#170)
+                    const bool random = doc["randomTheme"] | false;
+                    const bool hasPlain = doc["plainPage"].is<bool>(); // Old style dashboard (2026-11-26)
+                    const bool plain = doc["plainPage"] | false;
+                    const bool hasPickDay = doc["pickDay"].is<uint32_t>(); // a hand pick's day (themePickDay)
+                    if (hasPickDay)
+                        themePickDay = doc["pickDay"].as<uint32_t>();
+                    if (hasPickDay && !modeOk && !hasKeep && !hasRandom && !hasPlain)
+                        markChanged(CHANGED_THEME_PICK);
+                    if (modeOk || hasKeep || hasRandom || hasPlain) {
                         controller->getSettings().batchUpdate([&](Settings *s) {
                             if (modeOk)
                                 s->setHolidayMode(mode);
                             if (hasKeep)
                                 s->setKeepTheme(keep);
+                            if (hasRandom)
+                                s->setRandomTheme(random);
+                            if (hasPlain)
+                                s->setPlainPage(plain);
                         });
                         markChanged(CHANGED_THEME_PICK);
                     }
@@ -3294,10 +4603,10 @@ void WebUIPlugin::handleProfileRequest(uint32_t clientId, JsonDocument &request)
         }
     } else if (type == "req:profiles:select") {
         auto id = request["id"].as<String>();
-        if (profileManager->profileExists(id)) {
-            profileManager->selectProfile(id);
-        } else {
+        if (!profileManager->profileExists(id)) {
             response["error"] = F("Profile not found");
+        } else if (!profileManager->selectProfile(id)) {
+            response["error"] = F("Profile could not be loaded"); // the selection stays (R2-6)
         }
     } else if (type == "req:profiles:favorite") {
         auto id = request["id"].as<String>();
@@ -3381,6 +4690,8 @@ void WebUIPlugin::handleSettings(AsyncWebServerRequest *request) const {
             }
             if (request->hasArg("saveManualShots"))
                 settings->setSaveManualShots(request->arg("saveManualShots") != "0");
+            if (request->hasArg("showSplash"))
+                settings->setShowSplash(request->arg("showSplash") != "0");
             if (request->hasArg("heatUpCheck")) {
                 settings->setHeatUpCheck(request->arg("heatUpCheck") != "0");
 #ifdef GAGGIMATE_MERGED
@@ -3395,6 +4706,8 @@ void WebUIPlugin::handleSettings(AsyncWebServerRequest *request) const {
                 settings->setLastGrinder(request->arg("lastGrinder"));
             if (request->hasArg("lastBasket") && request->arg("lastBasket").length() <= 60)
                 settings->setLastBasket(request->arg("lastBasket"));
+            if (request->hasArg("lastDoseIn") && request->arg("lastDoseIn").length() <= 8)
+                settings->setLastDoseIn(request->arg("lastDoseIn"));
             // Custom web theme colors (Settings > Theme > Custom).
             if (request->hasArg("themeBg") && isHexColor(request->arg("themeBg")))
                 settings->setThemeBg(request->arg("themeBg"));
@@ -3411,12 +4724,31 @@ void WebUIPlugin::handleSettings(AsyncWebServerRequest *request) const {
                 settings->setBrewVideo(request->arg("brewVideo"));
             if (request->hasArg("keepTheme"))
                 settings->setKeepTheme(request->arg("keepTheme") != "0");
-            if (request->hasArg("brewVideoMode"))
-                settings->setBrewVideoMode(request->arg("brewVideoMode") == "shuffle" ? "shuffle" : "fixed");
+            if (request->hasArg("randomTheme"))
+                settings->setRandomTheme(request->arg("randomTheme") != "0");
+            if (request->hasArg("pickDay")) // a hand pick's day (themePickDay): memory only, not a setting
+                themePickDay = strtoul(request->arg("pickDay").c_str(), nullptr, 10);
+            if (request->hasArg("plainPage")) { // Old style dashboard: "1"/"true" ON; "0"/"false" (Use now) OFF
+                const String v = request->arg("plainPage");
+                settings->setPlainPage(v == "1" || v == "true" || v == "on");
+            }
+
+            if (request->hasArg("brewVideoMode")) {
+                // fixed, shuffle, or surprise (#209: a new random effect each shot)
+                const String m = request->arg("brewVideoMode");
+                settings->setBrewVideoMode(m == "shuffle" || m == "surprise" ? m : String("fixed"));
+            }
             if (request->hasArg("startupProfile"))
                 settings->setStartupProfile(request->arg("startupProfile"));
             if (hasNumber("targetSteamTemp"))
                 settings->setTargetSteamTemp(request->arg("targetSteamTemp").toInt());
+            if (hasNumber("shutdownTemp")) {
+                settings->setShutdownTemp(request->arg("shutdownTemp").toInt()); // #228
+#ifdef GAGGIMATE_MERGED
+                extern void gmSetShutdownTemp(float c);
+                gmSetShutdownTemp(static_cast<float>(settings->getShutdownTemp())); // takes effect at once
+#endif
+            }
             if (hasNumber("targetWaterTemp"))
                 settings->setTargetWaterTemp(request->arg("targetWaterTemp").toInt());
             if (hasNumber("temperatureOffset"))
@@ -3588,9 +4920,12 @@ void WebUIPlugin::handleSettings(AsyncWebServerRequest *request) const {
         }
         pluginManager->trigger("settings:changed");
         // A theme pick or the "Auto themes" switch alone (the picker's fallback sends only that
-        // field): the pages get the value in the message and read nothing back (2026-10-16).
-        const bool themeOnly =
-            request->args() == 1 && (request->hasArg("holidayMode") || request->hasArg("keepTheme"));
+        // field): the pages get the value in the message and read nothing back (2026-10-16). A hand
+        // pick comes with its day (pickDay), so those two together count as a theme pick too.
+        const size_t themeArgs = (size_t)request->hasArg("holidayMode") + (size_t)request->hasArg("keepTheme") +
+                                 (size_t)request->hasArg("randomTheme") + (size_t)request->hasArg("pickDay") +
+                                 (size_t)request->hasArg("plainPage");
+        const bool themeOnly = themeArgs > 0 && request->args() == themeArgs;
         markChanged(themeOnly ? CHANGED_THEME_PICK : CHANGED_SETTINGS);
         controller->setTargetTemp(controller->getTargetTemp());
         controller->setPumpModelCoeffs();
@@ -3612,6 +4947,10 @@ void WebUIPlugin::handleSettings(AsyncWebServerRequest *request) const {
     doc["brewVideo"] = settings.getBrewVideo();
     doc["brewVideoMode"] = settings.getBrewVideoMode();
     doc["keepTheme"] = settings.isKeepTheme();
+    doc["randomTheme"] = settings.isRandomTheme(); // Random daily (#170)
+    doc["plainPage"] = settings.isPlainPage();     // Old style dashboard (2026-11-26)
+    doc["pickDay"] = themePickDay; // a hand pick's day, 0 = none (memory only, see themePickDay)
+    doc["debugLeftMs"] = debugUntil(); // the debug log's switch (#164, #180): running ms left, 0 = OFF
     // a built-in touchscreen (the original GaggiMate); without one, Settings hides Display Settings
 #ifdef GAGGIMATE_HEADLESS
     doc["hasDisplay"] = false;
@@ -3625,6 +4964,7 @@ void WebUIPlugin::handleSettings(AsyncWebServerRequest *request) const {
     doc["chartTimerSize"] = settings.getChartTimerSize();
     doc["shotHistoryLimit"] = settings.getShotHistoryLimit();
     doc["saveManualShots"] = settings.isSaveManualShots();
+    doc["showSplash"] = settings.isShowSplash();
     doc["heatUpCheck"] = settings.isHeatUpCheck();
     doc["btStandby"] = settings.isBtStandby();
 #ifdef GAGGIMATE_MERGED
@@ -3644,8 +4984,10 @@ void WebUIPlugin::handleSettings(AsyncWebServerRequest *request) const {
 #endif
     doc["lastGrinder"] = settings.getLastGrinder();
     doc["lastBasket"] = settings.getLastBasket();
+    doc["lastDoseIn"] = settings.getLastDoseIn();
     doc["targetSteamTemp"] = settings.getTargetSteamTemp();
     doc["targetWaterTemp"] = settings.getTargetWaterTemp();
+    doc["shutdownTemp"] = settings.getShutdownTemp(); // #228
     doc["homekit"] = settings.isHomekit();
     doc["homeAssistant"] = settings.isHomeAssistant();
     doc["haUser"] = settings.getHomeAssistantUser();

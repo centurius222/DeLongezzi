@@ -71,6 +71,18 @@ class GaggiMateController {
         if (heater != nullptr)
             heater->setRiseCheck(on);
     }
+    // Emergency shutdown temperature (Settings > Machine, #228): kept here too, so it also reaches
+    // the sensor that setup() creates later.
+    void setShutdownTemp(float c) {
+        shutdownTemp = c;
+        if (thermocouple != nullptr)
+            thermocouple->setMaxSafeTemp(c);
+    }
+    // A shot is running (Manual or profile, not a flush): the heater's feedforward signal (#226).
+    void setHeaterShot(bool on) {
+        if (heater != nullptr)
+            heater->setShotActive(on);
+    }
     Heater::RiseTrip getHeatUpTrip() const { return heater != nullptr ? heater->getRiseTrip() : Heater::RiseTrip{}; }
 
   private:
@@ -87,6 +99,7 @@ class GaggiMateController {
     GaggiMateServer _comms;
 
     Max31865Thermocouple *thermocouple = nullptr;
+    volatile float shutdownTemp = SHUTDOWN_TEMP_DEFAULT_C; // #228
     Heater *heater = nullptr;
     SimpleRelay *valve = nullptr;
     SimpleRelay *alt = nullptr;

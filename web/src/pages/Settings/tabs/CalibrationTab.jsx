@@ -35,7 +35,8 @@ export function CalibrationTab({ formData, onFieldStored }) {
   }, []);
   const calibrateWater = useCallback(async point => {
     try {
-      await fetch('/api/waterlevel?calibrate=' + point);
+      const r = await fetch('/api/waterlevel?calibrate=' + point);
+      if (!r.ok) throw new Error(`HTTP ${r.status}`); // "Saved" only when it was (REVIEW_980.md R5-20)
       setWaterMsg('Saved ' + point + ' = current reading');
       setTimeout(() => setWaterMsg(''), 4000);
     } catch (e) {
@@ -49,7 +50,7 @@ export function CalibrationTab({ formData, onFieldStored }) {
   const [autotuneFailed, setAutotuneFailed] = useState(false);
   const [autotuneTime, setAutotuneTime] = useState(120);
   const [autotuneSamples, setAutotuneSamples] = useState(6);
-  const [autotuneWattage, setAutotuneWattage] = useState(680);
+  const [autotuneWattage, setAutotuneWattage] = useState(1000);
 
   const onStartAutotune = useCallback(() => {
     apiService.send({
@@ -196,7 +197,7 @@ export function CalibrationTab({ formData, onFieldStored }) {
               <SettingsFormField
                 label='Heater Wattage (W)'
                 htmlFor='heaterWattage'
-                helpText='Heater wattage in Watts (e.g. 680 W).'
+                helpText='Heater wattage in Watts (e.g. 1000 W).'
                 noMargin
               >
                 <input
@@ -207,7 +208,7 @@ export function CalibrationTab({ formData, onFieldStored }) {
                   className='input input-bordered w-full'
                   value={autotuneWattage}
                   onChange={e => setAutotuneWattage(Number.parseInt(e.target.value, 10) || 0)}
-                  placeholder='680'
+                  placeholder='1000'
                 />
               </SettingsFormField>
             </div>

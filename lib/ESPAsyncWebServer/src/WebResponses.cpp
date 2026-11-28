@@ -306,7 +306,14 @@ size_t AsyncBasicResponse::write_send_buffs(AsyncWebServerRequest *request, size
   }
 
   if (_state == RESPONSE_CONTENT) {
-    size_t const pcb_written = request->client()->write(_content.c_str() + _sentLength, _content.length() - _sentLength);
+    // DeLongezzi (PLAN_979.md #165): add() and send() apart. write() returned 0 when the piece was
+    // queued but sending it right then failed (the network busy, e.g. during a page load); the
+    // piece was then queued again, so the page got it twice and the end was cut off (the theme
+    // list garbled: "all themes gone"). Queued counts as written; the network sends it later.
+    size_t const pcb_written = request->client()->add(_content.c_str() + _sentLength, _content.length() - _sentLength);
+    if (pcb_written && !request->client()->send()) {
+      dlzlog_sendFails++;
+    }
     _writtenLength += pcb_written;  // total written data (hdrs + body)
     _sentLength += pcb_written;     // body written data
     payloadlen += pcb_written;      // data writtent in current buff

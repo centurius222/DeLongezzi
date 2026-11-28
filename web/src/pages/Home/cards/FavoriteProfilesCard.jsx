@@ -7,17 +7,19 @@ import { faClock } from '@fortawesome/free-solid-svg-icons/faClock';
 import { faScaleBalanced } from '@fortawesome/free-solid-svg-icons/faScaleBalanced';
 import PropTypes from 'prop-types';
 import { SkeletonBlock } from '../../../components/SkeletonBlock.jsx';
+import { countsWeight, drawnProfile, shown, weightOf } from '../../../utils/stopBy.js';
 
 const connected = computed(() => machine.value.connected);
 
 function ProfileMiniCard({ profile, isSelected, onSelect }) {
   const phases = Array.isArray(profile?.phases) ? profile.phases : [];
-  const totalSeconds = phases.reduce(
-    (sum, p) => sum + (Number.isFinite(p?.duration) ? p.duration : 0),
+  // #223: a Weight phase counts as drawn (its time is only the safety limit)
+  const totalSeconds = drawnProfile({ ...profile, phases }, null).phases.reduce(
+    (sum, p) => sum + (Number.isFinite(Number(p?.duration)) ? Number(p.duration) : 0),
     0,
   );
   const lastPhase = phases[phases.length - 1];
-  const weight = lastPhase?.targets?.find(t => t.type === 'volumetric')?.value ?? null;
+  const weight = countsWeight(lastPhase, profile?.type) ? weightOf(lastPhase) : null; // #223
 
   return (
     <button
@@ -34,17 +36,17 @@ function ProfileMiniCard({ profile, isSelected, onSelect }) {
       <div className='mt-auto flex flex-wrap gap-1 pt-0.5'>
         <span className='badge badge-ghost badge-xs gap-1'>
           <FontAwesomeIcon icon={faTemperatureFull} />
-          {profile.temperature}°C
+          {shown(profile.temperature)}°C
         </span>
         {weight !== null && (
           <span className='badge badge-ghost badge-xs gap-1'>
             <FontAwesomeIcon icon={faScaleBalanced} />
-            {weight}g
+            {shown(weight)}g
           </span>
         )}
         <span className='badge badge-ghost badge-xs gap-1'>
           <FontAwesomeIcon icon={faClock} />
-          {totalSeconds}s
+          {shown(totalSeconds)}s
         </span>
       </div>
     </button>

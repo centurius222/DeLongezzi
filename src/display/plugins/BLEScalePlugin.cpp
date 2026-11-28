@@ -54,6 +54,7 @@ BLEScalePlugin::~BLEScalePlugin() noexcept {
 }
 
 void BLEScalePlugin::setup(Controller *controller, PluginManager *manager) {
+    wakeSem = xSemaphoreCreateBinaryStatic(&wakeBuf);
     if (controller == nullptr || manager == nullptr) {
         ESP_LOGE("BLEScalePlugin", "Invalid controller or manager passed to setup");
         return;
@@ -171,8 +172,10 @@ void BLEScalePlugin::setup(Controller *controller, PluginManager *manager) {
 }
 
 void BLEScalePlugin::wakeBleTask() {
-    if (bleTaskHandle != nullptr) {
-        xTaskNotifyGive(bleTaskHandle);
+    // Not a task notification (985): the Bluetooth library waits on those while it connects, and a start
+    // or flush pressed meanwhile cut that wait short and restarted the machine.
+    if (wakeSem != nullptr) {
+        xSemaphoreGive(wakeSem);
     }
 }
 
@@ -204,7 +207,7 @@ void BLEScalePlugin::bleTask(void *arg) {
         self->pluginLoop();
         // Up to UPDATE_INTERVAL_MS as before, but wakeBleTask() ends the wait at
         // once. update() keeps its own 1 s gate, so heartbeats do not speed up.
-        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(UPDATE_INTERVAL_MS));
+        xSemaphoreTake(self->wakeSem, pdMS_TO_TICKS(UPDATE_INTERVAL_MS));
     }
 }
 
@@ -408,25 +411,25 @@ void BLEScalePlugin::update() {
         hasConnectedScale = scale->isConnected();
     }
 
-    if (controller->isVolumetricAvailable())
-        controller->setVolumetricOverride(hasConnectedScale);
+    // 985: connected is connected, whether or not a weight has come yet. It used to wait for one, and the
+    // made-up 0 g that stood in for it isn't taken anymore while something runs (onMeasurement).
+    controller->setVolumetricOverride(hasConnectedScale);
 
     if (!active)
         return;
 
     if (scale != nullptr) {
+        if (!hasConnectedScale) {
+            // As GaggiMate since v1.9.0 (985): most drivers never reconnect by themselves. Let go of the lost
+            // scale and search for it at once (it waited 16 checks before: 39 s with a Dot).
+            ESP_LOGW("BLEScalePlugin", "Scale connection lost, looking for it again");
+            disconnect();
+            doScan();
+            return;
+        }
         // Call scale update with error checking
         scale->update();
-        if (!hasConnectedScale) {
-            reconnectionTries++;
-            if (reconnectionTries > RECONNECTION_TRIES) {
-                ESP_LOGW("BLEScalePlugin", "Max reconnection attempts reached, disconnecting");
-                disconnect();
-                if (scanner != nullptr) {
-                    scanner->restartAsyncScan();
-                }
-            }
-        } else if (!hasReceivedMeasurement) {
+        if (!hasReceivedMeasurement) {
             // "Connected" but silent: on most failed sessions the link comes up
             // and service discovery NEVER completes — no subscribe, no
             // heartbeats reach the scale, and the connection sits dead until
@@ -529,7 +532,6 @@ void BLEScalePlugin::disconnect() {
 
         scale = nullptr;
         doConnect = false;
-        reconnectionTries = 0;
         hasReceivedMeasurement = false;
         connectArmedAt = 0;
         // Reset metadata caches so we re-emit change events when a new scale
@@ -572,7 +574,12 @@ void BLEScalePlugin::pollScaleMetadata() {
 
 void BLEScalePlugin::tare() {
     // UI-driven tare: set the flag, the BLE task performs it off the main loop.
+    // Not while no scale is connected (985): held until a connect ends, it could land in a shot.
+    if (!isConnected()) {
+        return;
+    }
     requestTare = true;
+    wakeBleTask();
 }
 
 void BLEScalePlugin::connectTask(void *arg) {
@@ -628,7 +635,6 @@ void BLEScalePlugin::establishConnection() {
     for (const auto &d : discoveredScales) {
         if (d.getAddress().toString() == uuid) {
             deviceFound = true;
-            reconnectionTries = 0;
 
             auto factory = RemoteScalesFactory::getInstance();
             if (factory == nullptr) {
@@ -690,6 +696,11 @@ void BLEScalePlugin::onMeasurement(float value) const {
     if (!hasReceivedMeasurement) {
         hasReceivedMeasurement = true;
         ESP_LOGI("BLEScalePlugin", "First notification received — link is live");
+    }
+    // Every driver's connect() reports a made-up 0 g, on our own task (real weights come on the Bluetooth
+    // host task). Not into something that is running (985): it stopped the shot as the scale connected.
+    if (controller != nullptr && xTaskGetCurrentTaskHandle() == bleTaskHandle && controller->isActive()) {
+        return;
     }
     // Rate limiting to prevent callback flooding
     unsigned long now = millis();

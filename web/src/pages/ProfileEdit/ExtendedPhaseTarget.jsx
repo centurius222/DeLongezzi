@@ -1,5 +1,7 @@
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { faTrashCan } from '@fortawesome/free-solid-svg-icons/faTrashCan';
+import { onNumber, restoreNumber } from './numberField.js';
+import { shown } from '../../utils/stopBy.js';
 
 export const TargetTypes = [
   {
@@ -58,13 +60,9 @@ export function ExtendedPhaseTarget({ onChange, target, index, onRemove }) {
                   id={`phase-${index}-target-value`}
                   className='grow'
                   type='number'
-                  value={target.value || 0}
-                  onChange={e =>
-                    onChange({
-                      ...target,
-                      value: parseFloat(e.target.value),
-                    })
-                  }
+                  value={shown(target.value || 0)}
+                  onChange={onNumber(v => onChange({ ...target, value: v }))}
+                  onBlur={restoreNumber(target.value || 0)}
                   aria-label={`Target value in ${targetType.unit}`}
                   min='0'
                   step='0.1'

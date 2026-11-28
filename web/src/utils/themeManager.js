@@ -1,8 +1,10 @@
 import { signal } from '@preact/signals';
 import { PREVIEW } from './themePreview.js';
-import { setHolidayMode, setKeepTheme, themeGuarded } from './holidays.js';
+import { setSplashFromMachine } from './splashManager.js';
+import { machineSettingsKnown, setHolidayMode, setKeepTheme, setPickDay, setPlainPage, setRandomTheme, themeGuarded } from './holidays.js';
 import { rememberChartTimer } from './chartTimer.js';
 import { loadCustomThemes } from './customThemes.js';
+import { setDebugUntil } from './pageLog.js';
 import { refreshBrewState } from './brewArt.js';
 import { loadVideos } from './brewVideos.js';
 
@@ -138,6 +140,10 @@ function getCustomColors() {
 export function rememberThemeSettings(settings) {
   if (PREVIEW) return; // the theme editor's preview: nothing from the machine, nothing saved
   if (!settings) return;
+  // the debug log's switch (Settings > Diagnostics, PLAN_979.md #164)
+  // the machine counts the 24 h by its own running time (#180) and says what is left
+  if (typeof settings.debugLeftMs === 'number')
+    setDebugUntil(settings.debugLeftMs > 0 ? Date.now() + settings.debugLeftMs : 0);
   if (HEX_COLOR.test(settings.themeBg || '')) {
     const colors = normalizeCustomColors({
       bg: settings.themeBg,
@@ -165,7 +171,12 @@ export function rememberThemeSettings(settings) {
   if (!themeGuarded()) {
     if (typeof settings.holidayMode === 'string') setHolidayMode(settings.holidayMode);
     if (typeof settings.keepTheme === 'boolean') setKeepTheme(settings.keepTheme);
+    if (typeof settings.randomTheme === 'boolean') setRandomTheme(settings.randomTheme);
+    if (typeof settings.plainPage === 'boolean') setPlainPage(settings.plainPage); // Old style dashboard
+    if (typeof settings.pickDay === 'number') setPickDay(settings.pickDay); // a hand pick's day (Random ON: it wins today)
   }
+  if (typeof settings.showSplash === 'boolean') setSplashFromMachine(settings.showSplash); // before Home shows
+  machineSettingsKnown.value = true; // the pick is the machine's now (utils/panelTheme.js themeUndecided)
   rememberChartTimer(settings);
 }
 

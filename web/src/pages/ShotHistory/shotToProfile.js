@@ -1,6 +1,7 @@
 import { grinderName } from '../../utils/grinders.js';
 import { basketName } from '../../utils/baskets.js';
 import { daysOffRoast, offRoastText } from '../../utils/beans.js';
+import { SAFETY_DEFAULT } from '../../utils/stopBy.js';
 
 // "Save as profile" (docs/MANUAL_SHOTS_PLAN.txt): turns a saved shot into an advanced profile.
 // A Manual shot is rebuilt from its curve: the pressure slider (target pressure, 4 samples a
@@ -130,7 +131,22 @@ const stopWeight = (shot, notes) => {
 export function curveToProfile(shot, name, notes) {
   const samples = (shot.samples || []).filter(s => !s.systemInfo?.extendedRecording);
   if (samples.length < 4) throw new Error('This shot has no curve to copy.');
-  const points = samples.map(s => ({ t: s.t / 1000, p: Math.max(0, s.tp || 0), tt: s.tt || 0 }));
+  // A Manual shot: the slider's pressure. A profile shot: the pressure its step asked for; where a step
+  // asked for none (pump power, flow, or a flow limit with it), the pressure the shot really had. Using
+  // the target alone made a deleted Simple or flow profile come back at 0 bar (no water).
+  // Manual: its id, or (once Save as profile renamed it) the one "Manual" step every Manual shot gets
+  const steps0 = shot.phaseTransitions || [];
+  const manual =
+    !shot.profileId ||
+    shot.profileId === 'manual' ||
+    (steps0.length === 1 && steps0[0].phaseName === 'Manual');
+  const points = samples.map(s => ({
+    t: s.t / 1000,
+    p: Math.max(0, (manual || ((s.tp || 0) > 0 && !((s.tf || 0) > 0)) ? s.tp : s.cp) || 0),
+    tt: s.tt || 0,
+  }));
+  if (!manual && Math.max(...points.map(pt => pt.p)) < 0.5)
+    throw new Error("this shot has no pressure to copy, so its profile can't be made from it");
 
   let eps = 0.25;
   let steps = toSteps(simplify(points, eps));
@@ -160,10 +176,9 @@ export function curveToProfile(shot, name, notes) {
       name: label,
       phase: preinfusion ? 'preinfusion' : 'brew',
       valve: 1,
-      // The last step runs on to the weight; its time is only a backstop.
-      duration: round1(
-        last && finalWeight ? Math.max(s.duration * 1.5, s.duration + 10) : s.duration,
-      ),
+      // The last step stops at the weight only (#223, owner Q2); its time is the safety limit.
+      stopBy: last && finalWeight ? 'weight' : 'time',
+      duration: round1(last && finalWeight ? Math.max(SAFETY_DEFAULT, s.duration * 1.5) : s.duration),
       temperature: tempFor(s),
       pump: { target: 'pressure', pressure, flow: 0 },
       transition: {

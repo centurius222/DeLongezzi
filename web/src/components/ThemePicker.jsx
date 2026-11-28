@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
+import { useLocation } from 'preact-iso';
 import {
   HOLIDAYS,
   holidayModeSignal,
@@ -102,6 +103,7 @@ export function ThemePicker() {
   const [loaded, setLoaded] = useState(0); // tiles whose picture has finished (loaded or given up)
   const [lockedTap, setLockedTap] = useState(false); // a picture was tapped while a holiday is on: say why
   const timer = useRef(null);
+  const loc = useLocation();
 
   useEffect(() => {
     const cancel = () => clearTimeout(timer.current);
@@ -138,6 +140,9 @@ export function ThemePicker() {
     notePick(id);
     saveThemePick(id); // over the open WebSocket (POST only when it is not open)
     setOpen(false);
+    // picked on any other page: to the front, where the theme shows (the owner, 2026-11-26: "if im on
+    // backend and press delongezzi logo, and then i press on theme it should teleport me to front")
+    if (loc.path !== '/') loc.route('/');
   };
   const current = holidayModeSignal.value;
   const tileOf = t => {
@@ -149,7 +154,9 @@ export function ThemePicker() {
       fallback: `/custom/${t.id}/page.webp?v=${v}`,
     };
   };
-  const none = { id: 'auto', label: 'None (plain page)' };
+  // No "None (plain page)" tile here (the owner, 2026-11-26: "remove "None (plain page)" from front
+  // picker"): one tap on the front dropped you into the plain page. It stays in Settings > General
+  // (Manual mode theme), and a colour picked under Display Theme does the same.
   const packs = HOLIDAYS.map(h => ({
     id: h.id,
     label: h.label,
@@ -168,7 +175,6 @@ export function ThemePicker() {
     })
     .filter(Boolean);
   const others = [
-    none,
     ...packs,
     ...customThemes.value.filter(t => !dated.some(d => d.id === t.id)).map(tileOf),
   ];
@@ -182,7 +188,6 @@ export function ThemePicker() {
           [
             null,
             [
-              none,
               ...packs,
               ...customThemes.value.map(t => ({
                 ...tileOf(t),

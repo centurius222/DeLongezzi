@@ -24,6 +24,11 @@ export function ProcessProfileChart({
       return null;
     }
 
+    // the step's index from the machine (REVIEW_980.md R6-10: by name, the first of two steps of one
+    // name was lit); by name only from a machine that doesn't send it
+    if (typeof processInfo.pi === 'number' && data.phases[processInfo.pi]?.name === currentPhaseLabel) {
+      return processInfo.pi;
+    }
     const activePhaseIndex = data.phases.findIndex(phase => phase.name === currentPhaseLabel);
 
     return activePhaseIndex >= 0 ? activePhaseIndex : null;
@@ -34,6 +39,7 @@ export function ProcessProfileChart({
   return (
     <ExtendedProfileChart
       data={data}
+      weightPhaseSeconds={processInfo?.a ? Math.max(30, (processInfo.e || 0) / 1000) : null}
       className={className}
       style={style}
       selectedPhase={activePhaseIndex}
