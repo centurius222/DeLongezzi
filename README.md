@@ -90,15 +90,17 @@ Everything this build uses, 28 parts with pictures and shop links: **[parts list
 1. **Easiest:** the ⚡ <a href="https://centurius222.github.io/DeLongezzi/flasher/"><sub><img src="docs/web-flasher-button.png" alt="WEB FLASHER" height="16"></sub></a>, nothing to install
    (Chrome on a computer, USB data cable). When flashing, pick the port named USB JTAG/serial debug unit; if no port shows up,
    hold BOOT while you plug it in, then let go. Flashing takes a few minutes (16 MB file).
-2. **Or by hand:** download `delongezzi-v2.2.4.bin` from [Releases](https://github.com/centurius222/DeLongezzi/releases/latest)
+2. **Or by hand:** download `delongezzi-v2.3.0.bin` from [Releases](https://github.com/centurius222/DeLongezzi/releases/latest)
    and write it with [esptool](https://github.com/espressif/esptool):
    ```sh
    esptool.py --chip esp32s3 erase_flash
-   esptool.py --chip esp32s3 write_flash 0x0 delongezzi-v2.2.4.bin
+   esptool.py --chip esp32s3 write_flash 0x0 delongezzi-v2.3.0.bin
    ```
-3. **Or build it yourself:** see [Build from source](#build-from-source) below (it makes the full 16 MB file).
+   With more than one ESP32 on USB, add `--port <port>` after `--chip esp32s3` in both lines.
+3. **Or build it yourself:** see [Build from source](#build-from-source) below (it makes the full 16 MB file). Write it
+   with the two esptool lines in step 2, run in the repo folder, with your file's name (`delongezzi-<version>.bin`).
 
-The file holds the firmware, 32 custom themes, 18 brew-button videos and pictures,
+The file holds the firmware, 66 custom themes, 13 brew-button videos and pictures, 6 profiles and the bean list,
 with no Wi-Fi details or passwords in it. Writing it replaces everything on the board
 (settings, shots, profiles, themes, videos). The SHA-256 is in the release notes.
 
@@ -116,34 +118,36 @@ with no Wi-Fi details or passwords in it. Writing it replaces everything on the 
 <h2></h2>
 
 ## Optional extras
-- **Theme backup:** [delongezzi-themes-v2.2.4.json](https://github.com/centurius222/DeLongezzi/releases/download/v2.2.4/delongezzi-themes-v2.2.4.json) holds the same 32 themes. Restore it under
-  Settings › General › Web Settings › Custom Themes › Restore themes. Videos are not included; if you want
+- **Theme backup:** [delongezzi-themes-v2.3.0.json](https://github.com/centurius222/DeLongezzi/releases/download/v2.3.0/delongezzi-themes-v2.3.0.json) holds the same 66 themes. Restore it under
+  Settings › Themes › Custom Themes › Restore themes. Videos are not included; if you want
   the videos, reflash the full 16 MB file.
-- **Too many?** Delete the themes and brew-button videos you don't want under Settings › General ›
-  Web Settings (Custom Themes, Pictures).
+- **Too many?** Delete the themes and brew-button videos you don't want under Settings › Themes
+  (Custom Themes, Pictures).
 
 <h2></h2>
 
 ## Build from source
-- [PlatformIO](https://platformio.org): `pio run` builds `delongezzi-single`; `pio run -t upload`
+- [PlatformIO](https://platformio.org) Core, with the `pio` command working in your terminal (check with `pio --version`;
+  see PlatformIO's [Install Shell Commands](https://docs.platformio.org/en/latest/core/installation/shell-commands.html)):
+  `pio run` builds `delongezzi-single`; `pio run -t upload`
   flashes the program only (keeps the data). Only `delongezzi-single` is for this board (a single
   ESP32-S3 N16R8 wired like GaggiMate's Pro Lego build); none of GaggiMate's boards run this build, and the
   other envs are theirs, its building blocks and tests. With more than one ESP32 on USB, add
   `--upload-port <port>`.
 - **Don't use PlatformIO's "Upload Filesystem Image"** (`-t uploadfs`): it replaces the whole storage
-  (themes, videos, fonts, your own profiles and shots) with only the 5 starter profiles. On a blank board, flash
+  (themes, videos, the bean list, your own profiles and shots) with only the 6 starter profiles. On a blank board, flash
   the release file once first; `pio run -t upload` then updates the program on top.
 - **The full 16 MB file:** `bash scripts/build_release.sh` builds it the same way as the release: the program
-  plus the storage (themes and videos in `storage/`, profiles in `data/p`, fonts in `web/fonts`).
+  plus the storage (themes, videos and the bean list in `storage/`, profiles in `data/p`); the fonts are in the page itself.
 - The web page is committed ready-built in `src/display/webassets/`. After changing `web/`, run
   `scripts/build_webui.sh` (bash, Node 20.19+ or 22.12+ with npm, gzip and python3; on Windows use WSL); the next `pio run` builds the new page in (the page's
   checksum is written into `web_ui_blob.S`).
 - Libraries are pinned to exact versions. NimBLE-Arduino 1.4.3 is kept in `lib/NimBLE-Arduino` with
-  4 memory settings changed (listed at the top of its `nimconfig.h`), and Improv WiFi Library 0.0.4 in
+  3 memory settings changed (listed at the top of its `nimconfig.h`), and Improv WiFi Library 0.0.4 in
   `lib/ImprovWiFi` with 2 fixes (it dropped the command that came right after a successful one,
   and a packet over 128 bytes overran its buffer). Also kept and changed in `lib/`: ESPAsyncWebServer 3.9.1
-  (thread-safe WebSocket client list, whole-frame sends, file buffers in fast memory),
-  esp-arduino-ble-scales (a lock against a crash) and `lib/WiFi` (a private copy of Arduino's Wi-Fi
+  (thread-safe WebSocket client list, whole-frame sends, file buffers in fast memory, no doubled reply pieces on a busy network),
+  esp-arduino-ble-scales (a lock against a crash, updated Dot and Bookoo drivers) and `lib/WiFi` (a private copy of Arduino's Wi-Fi
   library with changed buffer settings). Each change is commented where it is.
 - The firmware version comes from the git tag: a build at tag `vX.Y.Z` shows that version, any
   other build shows none. A source zip has no git, so for a release build clone the tag:
