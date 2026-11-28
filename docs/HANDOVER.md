@@ -1,7 +1,8 @@
 # DeLongezzi: handover
 
 For whoever picks this project up, person or AI. Checked against the code on 2026-10-30 (release
-v2.2.4). If this file and the code disagree, the code is right: fix this file.
+v2.2.4); sections 1, 2, 3, 5, 6, 8, 9, 10 and 12 updated for v2.3.0 on 2026-11-27. If this file and the
+code disagree, the code is right: fix this file.
 
 ## 1. What it is
 - Espresso-machine firmware forked from [GaggiMate](https://github.com/jniebuhr/gaggimate)
@@ -14,10 +15,13 @@ v2.2.4). If this file and the code disagree, the code is right: fix this file.
   `lib/GaggiMateController/src/ControllerConfig.h`). Boiler probe PT1000 through a MAX31865
   (3-wire), pressure through an ADS1115, pump dimmer with zero-cross sensing (PSM), heater SSR,
   water-level touch pin, Bluetooth scales.
-- Released: v2.2.4 (tag `v2.2.4`): the v2.2.3 program, now built entirely from the repo with
-  `scripts/build_release.sh`; the release also has the theme backup `delongezzi-themes-v2.2.4.json`.
-  Before publishing it was flashed to the machine: it answered as v2.2.4, Wi-Fi was set through the
-  Web Flasher, and the 32 themes, 18 videos and fonts were served with the new cache tags.
+- Released: v2.3.0 (tag `v2.3.0`), built with `scripts/build_release.sh`: the author's build 987, with
+  his machine's 66 themes, 13 brew-button videos, 6 profiles and bean list in the release file, and his
+  machine's settings as the firmware's built-in defaults (section 6); the theme fonts are in the page
+  itself now. Theme backup: `delongezzi-themes-v2.3.0.json` (66 themes). Before publishing it was
+  flashed to a spare board (erased first): it answered as v2.3.0 over Improv, joined Wi-Fi, and its
+  settings matched the machine's except the ones left out on purpose. (v2.2.4 before it: the v2.2.3
+  program, first built entirely from the repo.)
 
 ## 2. Where things are
 | Path | What |
@@ -33,10 +37,10 @@ v2.2.4). If this file and the code disagree, the code is right: fix this file.
 | `lib/DlzLog` | the permanent log behind `/api/log` |
 | `web/` | the web app (Preact, Vite, Tailwind 4, daisyUI 5, Chart.js) |
 | `web/src/demo/`, `web/demo.html`, `web/vite.demo.config.js` | the demo site: the same page with a fake machine in the browser |
-| `web/fonts/` | the 10 optional theme fonts (in the release file's storage since v2.2.3, not in the program; see traps) |
+| `web/fonts/` | the 10 theme fonts as loose files (v2.2.3 and v2.2.4 put them in the release file's storage). Since v2.3.0 the page carries its own copies (`web/src/assets/fonts`, 14 fonts) and the release doesn't pack these |
 | `scripts/` | `build_webui.sh`, `embed_webui.py`, `auto_firmware_version.py`, `upload_fonts.py`, `analyze_coredump.py`, `flash.sh` (page build + program-only upload), `build_release.sh` (the full release file) |
-| `data/p/` | the 5 starter profiles |
-| `storage/` | the rest of the release file's storage: the 32 themes (`ct/`) and the 18 brew-button videos (`vid/`); their cache tags and the theme backup JSON are made by `build_release.sh` |
+| `data/p/` | the 6 starter profiles (the author's machine's, since v2.3.0) |
+| `storage/` | the rest of the release file's storage: the 66 themes (`ct/`), the 13 brew-button videos (`vid/`) and the bean list (`beans.json`, lands at `/beans.json`); their cache tags and the theme backup JSON are made by `build_release.sh` |
 | `partitions_16mb.csv` | flash layout |
 
 ## 3. How the parts talk
@@ -58,7 +62,7 @@ Back:  sensor frames ─► Controller callbacks ─► PluginManager events
 Scale: BLE (NimBLE) ─► BLEScalePlugin ─► Controller::onVolumetricMeasurement ─► stop by weight
 ```
 - Storage: LittleFS holds shots `/h`, profiles `/p`, custom themes `/ct`, videos `/vid`, holiday
-  files and fonts `/hol`, saved lists `/lists`, earlier runs' logs `/dlzlog`, the bean list
+  files `/hol` (and the theme fonts on boards installed with v2.2.3 or v2.2.4), saved lists `/lists`, earlier runs' logs `/dlzlog`, the bean list
   `/beans.json` and the custom splash and logo pictures (`/splash.img`, `/logo.img`). NVS holds
   settings and Wi-Fi.
 - Web state: the `machine` signal is fed by `evt:status`; the settings cache is dropped on
@@ -88,7 +92,7 @@ sdkconfig can't be changed), Node 20.19+ or 22.12+ (Vite 7), Python 3, bash and 
   partition table (0x8000), boot_app0 (0xe000) and program (0x10000), nothing else.
   Same with esptool: `esptool.py --chip esp32s3 --port <board> write_flash 0x10000 firmware.bin`.
 - **Fresh install, wipes everything:**
-  `esptool.py --chip esp32s3 --port <board> erase_flash && esptool.py --chip esp32s3 --port <board> write_flash 0x0 delongezzi-v2.2.4.bin`.
+  `esptool.py --chip esp32s3 --port <board> erase_flash && esptool.py --chip esp32s3 --port <board> write_flash 0x0 delongezzi-v2.3.0.bin`.
 - Or from Chrome: https://centurius222.github.io/DeLongezzi/flasher/ (erase offered, then
   Wi-Fi over USB with Improv; our changes to the flasher are in section 7).
 
@@ -104,8 +108,8 @@ The release file `delongezzi-vX.Y.Z.bin` (16,711,680 bytes, written at 0x0) hold
 the end of LittleFS. NVS is left blank, so it carries no Wi-Fi details or passwords.
 `bash scripts/build_release.sh` makes it from the repo alone: `pio run`, then these two steps:
 ```sh
-# data/ = storage/ (ct/<theme id>/, vid/<video id>/) + p/ (= data/p from the repo)
-# + the 10 fonts from web/fonts in hol/fonts/, and a cache tag in every theme, video and font folder
+# data/ = storage/ (ct/<theme id>/, vid/<video id>/, beans.json) + p/ (= data/p from the repo),
+# and a cache tag in every theme and video folder (since v2.3.0 the fonts are in the page itself)
 # (the script reads 0x10000, 0x410000 and 0xBE0000 from partitions_16mb.csv)
 mklittlefs -c data -b 4096 -p 256 -s 0xBE0000 storage_all.bin
 esptool.py --chip esp32s3 merge_bin -o delongezzi-vX.Y.Z.bin \
@@ -120,7 +124,11 @@ new tag. Uploads on the board write their own (`"<millis>-<size>"`).
 The script also writes the theme backup `delongezzi-themes-vX.Y.Z.json` from `storage/ct` (the
 format of Settings › Custom Themes › Restore themes, themes in name order, no videos); it goes on
 the release next to the .bin. Up to v2.2.3 it was a second copy in git (`themes/`, now removed);
-the README links the one on the v2.2.4 release.
+the README links the one on a release.
+Defaults (since v2.3.0): NVS stays blank in the release file, so a new board starts with the defaults
+compiled into the firmware. `src/display/core/Settings.h` and `constants.h` hold the author's machine
+settings there (marked `v2.3.0 (the owner)`), except Wi-Fi and hotspot details, passwords, the saved
+scale, the tank calibration and counters; the heat-up check stays on and Manual starts at 93 °C.
 The tools come with PlatformIO: `mklittlefs` is `~/.platformio/packages/tool-mklittlefs/mklittlefs`
 (PlatformIO installs it only for `pio run -t buildfs`; the script runs that when it's missing),
 `esptool.py` is `python3 ~/.platformio/packages/tool-esptoolpy/esptool.py`, and `boot_app0.bin` is in
@@ -131,7 +139,7 @@ own the plain folders, and stops with a message if one is missing. `storage/` wa
 the v2.2.3 release file. To take a release file's storage out again (to check it, or to start from
 it; leave out its `tag` files, the script makes them), unpack it (works for images mklittlefs made):
 ```sh
-dd if=delongezzi-v2.2.4.bin of=storage.bin bs=4096 skip=$((0x410000/4096)) count=$((0xBE0000/4096))
+dd if=delongezzi-v2.3.0.bin of=storage.bin bs=4096 skip=$((0x410000/4096)) count=$((0xBE0000/4096))
 mklittlefs -u data -b 4096 -p 256 -s 0xBE0000 storage.bin
 ```
 Tested 2026-10-30: a fresh clone at `v2.2.3` built with these steps gives a file with the same
@@ -236,8 +244,8 @@ part and unpack the storage (above).
 | The demo under `/<repo>/demo/` instead of a site root | every `/assets`, `/api` and page address breaks | its own `<user>.github.io` repo |
 | `/api/settings` and full flash backups contain the Wi-Fi and Home Assistant passwords | leaked credentials | never print, log, commit or publish them |
 | A crash dump needs that build's exact `firmware.elf` | an undecodable dump | keep the `.elf` of every build you flash; PlatformIO's gdb needs libpython2.7 (else use esp-coredump and addr2line) |
-| An unknown page address | blank page (a stray `{' '}` inside `<Router>` in `web/src/index.jsx`), also on the machine | known bug, still in v2.2.3 |
-| A machine flashed with v2.2.2 or older has no theme fonts | a theme set to one of them shows the default font | reflash v2.2.3 or later, or `python3 scripts/upload_fonts.py <machine address>` |
+| An unknown page address | blank page (a stray `{' '}` inside `<Router>` in `web/src/index.jsx`), also on the machine | known bug, still in v2.3.0 |
+| A machine flashed with v2.2.2 or older has no theme fonts | a theme set to one of them shows the default font | reflash v2.2.3 or later, or `python3 scripts/upload_fonts.py <machine address>` (v2.3.0 and later have the fonts in the page itself) |
 | Hotspot password `delongezzi` is public, and the web page has no login | anyone nearby, or on the network, can run the machine | change the hotspot password; never forward a port to it |
 
 ## 9. Rules the code depends on
@@ -274,7 +282,9 @@ part and unpack the storage (above).
   keeps running; only `ws.cleanupClients()`.
 - **Safety:** ping every 2 s (`PING_INTERVAL`); after 20 s without one (`PING_TIMEOUT_SECONDS`)
   the controller turns heater, pump and valves off. Thermal runaway, sensor fault and the heat-up
-  check give error 4, latched until a restart. `MAX_SAFE_TEMP` is 170 °C.
+  check give error 4, latched until a restart. `MAX_SAFE_TEMP` is 170 °C; the emergency shutdown
+  temperature is a setting (Settings › Machine, 150–170 °C, default 160: `SHUTDOWN_TEMP_*` in
+  `constants.h`). Steam is capped at 140 °C, hot water at 100 °C and Manual at 130 °C (same file).
 - **Error codes** (`lib/NanoPbComm/src/GaggiMateComm.h`): 0 none, 1 send, 2 receive, 3 protocol,
   4 runaway (heater stopped for safety), 5 timeout (not latched), 6 autotune timeout (PID kept).
 - **Formats:** `PROTOCOL_VERSION` 3 (`lib/NanoPbComm/src/Protocol.h`); `SHOT_LOG_VERSION` 5 and
@@ -283,9 +293,11 @@ part and unpack the storage (above).
 
 ## 10. Protocol reference
 **`evt:status`**, every 500 ms to each open `/ws` client. The web app reads these keys, so renaming
-one breaks it: `tp ct tt pr fl pt m sw wk nw mp mw wm p puid cp cd gp tw bta bt btd led gtd gtv gt
-gact wl tof rssi lat pw hp err bw cw bc`. `process` (`a s l e tt pt pp`, plus top-level `pkr pf tf`)
-appears when there is a current or last process:
+one breaks it: `tp ct tt pr fl pt m sw wk nw mp mw wm p puid cp cd gp tw bta bt btd br led gtd gtv gt
+gact wl tof rssi lat pw hp err bw cw bc sbat` (`br` counts brews refused because a weight-only profile has
+no scale; `sbat` is the scale's battery, when it reports one). `process` (`a s l e tt pt pp k pi r`, plus
+top-level `pkr pf tf`) appears when there is a current or last process (`k` what runs: `shot`, `flush`,
+`steam`, `water`; `pi` the step number; `r` why a weight-stopped shot ended: `scale` or `norise`):
 - brew: `s` is `brew` or `infusion`, `l` the phase name or `Finished`;
 - manual: `s:"manual"`, `pf` is the scale's flow when a scale is connected;
 - grind: `s:"grind"`;
@@ -299,7 +311,7 @@ appears when there is a current or last process:
 | `req:tare` | refused while a shot runs; otherwise tares the scale and clears the finished shot |
 | `req:manual-pressure` `{pressure}` | applied live during a manual shot |
 | `req:manual-weight` `{weight}` | read when the process starts (0 = off) |
-| `req:theme` `{holidayMode, keepTheme}` | saved; every page gets `evt:changed` |
+| `req:theme` `{holidayMode, keepTheme, randomTheme, plainPage, pickDay}` | saved (`pickDay`, a theme picked by hand winning over Random until midnight, only in memory); every page gets `evt:changed` |
 | `req:history:rebuild` | answers "Rebuild started" at once, then `evt:history-rebuild-progress` |
 | `req:ota-start` | blocked |
 | unknown `tp` or bad JSON | ignored |
@@ -327,3 +339,17 @@ appears when there is a current or last process:
 ## 12. Open items
 - Unknown page addresses give a blank page (section 8).
 - The header comment of `scripts/build_webui.sh` is outdated: LittleFS holds more than `/p` and `/h` now.
+- Known in v2.3.0, not fixed (the owner's call; found with a spare-board test bench on 2026-11-27):
+  - A download is cut when the browser hasn't acknowledged data for 5 s (`CONFIG_ASYNC_TCP_MAX_ACK_TIME=5000`
+    in `platformio.ini`, the same as upstream GaggiMate and the library's default; one lost Wi-Fi packet
+    and a slow resend). Rare, on fresh downloads only: a broken picture or list. When it cuts an app file
+    that another part imports, `web/src/utils/loadFile.js` retries the importing file, not the cut one, so
+    that part stays missing until a reload.
+  - No origin checks: any page open in a browser on the home network can send WebSocket commands
+    (modes, start, flush), plain form posts (all saves) and `GET /api/test/pump|heater` or
+    `/api/waterlevel?calibrate=`. Upstream checks no origins either; the `/api/test` calls are DeLongezzi's.
+  - Shot ids are used as file names unchecked (`ShotHistoryPlugin` notes, delete, rename): an id with
+    `../` reaches `.json`/`.slog` files outside `/h`.
+  - The PID box takes any text: non-numbers read as 0 and the heater stays off without an error.
+  - A browser that never collapsed the menu opens every page with it open, also on phones (no stored value
+    means "open").

@@ -4,8 +4,9 @@ set -euo pipefail
 # written at 0x0 (like delongezzi-vX.Y.Z.bin on the Releases page). NVS is left blank, so the file
 # carries no Wi-Fi details or passwords. Writing it to a board replaces everything on it.
 #
-# The storage is storage/ (the 32 themes in ct/, the 18 brew-button videos in vid/) plus the
-# starter profiles from data/p; the cache tags are made here. The fonts are in the page itself.
+# The storage is storage/ (the themes in ct/, the brew-button videos in vid/, the bean list
+# beans.json) plus the starter profiles from data/p; the cache tags are made here. The fonts are in
+# the page itself.
 # Needs PlatformIO (pio); on Windows use WSL. Details: docs/HANDOVER.md section 6.
 #
 # Usage (plain terminal):
