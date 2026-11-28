@@ -6,6 +6,7 @@ import {
   normalizeStatisticsSourceSelection,
   parseStatisticsProfileRouteParams,
 } from './utils/statisticsRoute';
+import { HealthLight } from '../../components/HealthLight.jsx';
 
 // Statistics entry page: merges deep-link context with transient session hints.
 // Route params stay canonical for profile source/name, while session state can
@@ -55,6 +56,7 @@ export function StatisticsPage() {
     <div className='pb-20'>
       <div className='mb-4 flex flex-row items-center gap-2'>
         <h2 className='flex-grow text-2xl font-bold sm:text-3xl'>Statistics</h2>
+        <HealthLight />
       </div>
       <HistoryLimitNote />
 

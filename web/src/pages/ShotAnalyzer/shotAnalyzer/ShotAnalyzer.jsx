@@ -44,6 +44,7 @@ import {
   persistStatisticsInitialContext,
 } from './shotAnalyzerViewModel';
 import { useDesktopShotDetailsHeight } from './useDesktopShotDetailsHeight';
+import { HealthLight } from '../../../components/HealthLight.jsx';
 
 export function ShotAnalyzer() {
   const apiService = useContext(ApiServiceContext);
@@ -890,6 +891,7 @@ export function ShotAnalyzer() {
       {/* Header */}
       <div className='mb-4 flex flex-row items-center gap-2'>
         <h2 className='flex-grow text-2xl font-bold sm:text-3xl'>Deep Dive Shot Analyzer</h2>
+        <HealthLight />
       </div>
 
       <div className='w-full'>

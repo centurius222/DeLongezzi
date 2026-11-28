@@ -266,6 +266,7 @@ export default class ApiService {
       currentPuckFlow: message.pf ?? 0,
       currentCoffeeVolume: message.cv ?? 0,
       machineError: message.err ?? 0,
+      healthFaults: message.hf ?? -1, // Health light (owner 2026-11-28): -1 = not known yet
     };
     const historyEntry = { ...newStatus };
     delete historyEntry.process;
@@ -295,6 +296,7 @@ export const ApiServiceContext = createContext(null);
 export const machine = signal({
   connected: false,
   status: {
+    healthFaults: -1, // Health light: not known until the first status
     currentTemperature: 0,
     targetTemperature: 0,
     currentFlow: 0,

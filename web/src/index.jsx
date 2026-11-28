@@ -11,7 +11,7 @@ import { useEffect, useState } from 'preact/hooks';
 import { LocationProvider, Router, Route, ErrorBoundary, useLocation } from 'preact-iso';
 import lazy from 'preact-iso/lazy';
 
-import ApiService, { ApiServiceContext, invalidateSettingsCache, machine } from './services/ApiService.js';
+import ApiService, { ApiServiceContext, invalidateSettingsCache } from './services/ApiService.js';
 import { Navigation } from './components/Navigation.jsx';
 import { CustomThemeStyles, Decor, HolidayClock, HolidayStyles } from './components/Holiday.jsx';
 import { FullscreenButton } from './components/FullscreenButton.jsx';
@@ -48,23 +48,6 @@ const DashboardSettings = lazy(() =>
 
 const apiService = new ApiService();
 
-// The machine stopped and stays stopped until it is restarted (Controller::onError latches the
-// error); without this the brew button just did nothing (user 2026-10-17). Error 4: the heater was
-// stopped for safety. Any other: a rare link error between the two halves.
-function SafetyNote() {
-  const err = machine.value.status?.machineError || 0;
-  if (!err) return null;
-  if (err === 4)
-    return (
-      <a href='/settings/machine' className='alert alert-error mb-3 font-semibold'>
-        Heater stopped for safety (heat-up check, overheat or temperature sensor fault). See Settings ›
-        Machine. Restart the machine to clear it.
-      </a>
-    );
-  return (
-    <div className='alert alert-error mb-3 font-semibold'>Machine error {err}. Restart the machine to clear it.</div>
-  );
-}
 // another device (or this one) changed settings, custom themes or videos: follow at once
 setThemeLink(apiService);
 setNoteLink(apiService);
@@ -165,7 +148,6 @@ export function App() {
           {!showSplash && <Decor pieces={['divider']} />}
           <div className='flex flex-1 flex-col overflow-x-hidden overflow-y-auto'>
             <div data-slot='content' className='flex min-h-0 w-full flex-1 flex-col p-4'>
-              <SafetyNote />
               <div className='grid min-h-0 flex-1 grid-cols-1'>
                 <div className='min-h-0'>
                   <ErrorBoundary>

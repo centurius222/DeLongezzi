@@ -1,5 +1,6 @@
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { faBars } from '@fortawesome/free-solid-svg-icons/faBars';
+import { HealthLight } from './HealthLight.jsx';
 
 export default function PageHeader({ title, actions, tabs, className = '', noStack = false }) {
   const flexClasses = noStack
@@ -21,7 +22,10 @@ export default function PageHeader({ title, actions, tabs, className = '', noSta
             {title}
           </h1>
         </div>
-        {actions && <div className='flex flex-wrap items-center gap-2 sm:shrink-0'>{actions}</div>}
+        <div className='flex flex-wrap items-center gap-2 sm:shrink-0'>
+          <HealthLight />
+          {actions}
+        </div>
       </div>
       {tabs && <div className='mt-2 lg:mt-4'>{tabs}</div>}
     </div>

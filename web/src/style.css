@@ -712,6 +712,50 @@ html:has([data-slot='home'], [data-slot='manual']) body {
   z-index: 9100;
 }
 
+/* Settings > Machine: the heat-up check switch blinks while the heater is stopped for safety (the
+   owner, 2026-11-28); a steady red ring for people who ask for less motion */
+.dlz-blink {
+  animation: dlz-blink 0.9s ease-in-out infinite;
+}
+@keyframes dlz-blink {
+  50% {
+    opacity: 0.2;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dlz-blink {
+    animation: none;
+    outline: 3px solid #ef4444;
+    outline-offset: 3px;
+  }
+}
+
+/* Settings > Machine: the heat-up check switch is amber while it's off (the owner, 2026-11-28); daisyUI's
+   .toggle draws its border and knob in --input-color */
+.toggle.dlz-toggle-off {
+  --input-color: #f59e0b;
+}
+
+/* Settings > Machine: while the heat-up check is off, its red sentence stays still and only a red
+   underline under it blinks (the owner, 2026-11-28); a steady underline for people who ask for less motion */
+.dlz-blink-underline {
+  text-decoration-line: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 3px;
+  text-decoration-color: #ef4444;
+  animation: dlz-blink-underline 0.9s ease-in-out infinite;
+}
+@keyframes dlz-blink-underline {
+  50% {
+    text-decoration-color: transparent;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dlz-blink-underline {
+    animation: none;
+  }
+}
+
 /* Settings > General > "Manual mode theme" label (PLAN_979.md #168): rainbow letters, the
    colours sliding slowly through the text; still for people who ask for less motion */
 .dlz-rainbow-text {

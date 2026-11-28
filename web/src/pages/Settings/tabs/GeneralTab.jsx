@@ -763,6 +763,45 @@ export function GeneralTab({
   );
 }
 
+// The "Old style dashboard" switch (the owner, 2026-11-26), in Settings > Themes and, since 2026-11-28 (the
+// owner), at the top of Settings > Dashboard too: one setting, so flipping it in either tab changes both.
+// ON = no picture theme shows, the classic page in a colour theme; OFF = the picture themes.
+export function OldStyleSwitch({ setField }) {
+  const oldStyleOn = !activeHoliday.value;
+  const setOldStyle = on => {
+    savePlainPage(on);
+    // OFF: the last picture theme comes back by itself. With none picked yet (a machine on None) the
+    // first one in the Manual mode theme menu is picked here, and the page stays (the owner,
+    // 2026-11-26: "when we switch to themes it just picks first theme and just stay on same spot");
+    // the menu, right below, changes it. (It opened the theme picker and went to the front before.)
+    if (on || activeHoliday.value) return;
+    const first = customThemes.value.find(t => t.permanent) || customThemes.value[0];
+    if (!first) return;
+    setField?.('holidayMode', first.id);
+    setHolidayMode(first.id);
+    saveThemeSoon({ holidayMode: first.id, pickDay: notePickDay() }, 0);
+  };
+  return (
+    <>
+      <label className='flex cursor-pointer items-center gap-2 text-sm font-semibold'>
+        Old style dashboard
+        <span className={oldStyleOn ? 'opacity-40' : ''}>OFF</span>
+        <input
+          type='checkbox'
+          role='switch'
+          className='toggle toggle-primary'
+          checked={oldStyleOn}
+          onChange={e => setOldStyle(e.currentTarget.checked)}
+        />
+        <span className={oldStyleOn ? '' : 'opacity-40'}>ON</span>
+      </label>
+      <div className='text-base-content/60 mt-1 text-xs'>
+        ON: the classic GaggiMate page in a colour theme. OFF: your picture themes.
+      </div>
+    </>
+  );
+}
+
 // Settings > Themes (the owner, 2026-11-26: General "has everything inside"): everything about the
 // looks, moved out of General as it was: the Old style dashboard switch, the colour or picture theme,
 // custom themes, brew button pictures and numbers, the chart timer, and Splash & Logo.
@@ -779,19 +818,6 @@ export function ThemesTab({
   // colour theme (Color theme shows here); OFF = the picture themes (Manual mode theme shows). The
   // switch follows what shows, so a machine on None shows it ON.
   const oldStyleOn = !activeHoliday.value;
-  const setOldStyle = on => {
-    savePlainPage(on);
-    // OFF: the last picture theme comes back by itself. With none picked yet (a machine on None) the
-    // first one in the Manual mode theme menu is picked here, and the page stays (the owner,
-    // 2026-11-26: "when we switch to themes it just picks first theme and just stay on same spot");
-    // the menu, right below, changes it. (It opened the theme picker and went to the front before.)
-    if (on || activeHoliday.value) return;
-    const first = customThemes.value.find(t => t.permanent) || customThemes.value[0];
-    if (!first) return;
-    setField('holidayMode', first.id);
-    setHolidayMode(first.id);
-    saveThemeSoon({ holidayMode: first.id, pickDay: notePickDay() }, 0);
-  };
   // Custom theme: show color changes right away; Save keeps them on the machine.
   useEffect(() => {
     if (currentTheme !== 'custom') return;
@@ -829,24 +855,181 @@ export function ThemesTab({
   }, [machineColorTheme, machinePicture, machineColors]);
   return (
     <div className='space-y-4 sm:space-y-6'>
+      {/* Splash & Logo: the machine's own pictures, in their own card (user 2026-10-08); first in the tab
+          (the owner, 2026-11-28) */}
+      <Section title='Splash & Logo'>
+        {/* Splash screen: the machine's switch, saved the moment it's flipped (2026-11-24) */}
+        <div className='mt-3'>
+          <ToggleField
+            label='Show Splash Screen'
+            htmlFor='splashEnabled'
+            checked={!!formData.showSplash}
+            onChange={() => {
+              const on = !formData.showSplash;
+              onFieldStored('showSplash', on); // stored at once: not an unsaved change
+              rememberSplash(on);
+              fetch('/api/settings', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                body: `showSplash=${on ? 1 : 0}`,
+              }).catch(() => {});
+            }}
+          />
+          <ImagePicker
+            endpoint='/api/splash'
+            resetEndpoint='/api/splash-reset'
+            maxSide={1024}
+            chooseLabel='Choose image…'
+            preview='/api/splash'
+            previewFallback='/splash.webp'
+          />
+        </div>
+        <div className='border-base-content/10 mt-5 border-t pt-4'>
+          <div className='font-medium'>Sidebar Logo</div>
+          <ImagePicker
+            endpoint='/api/logo'
+            resetEndpoint='/api/logo-reset'
+            maxSide={600}
+            chooseLabel='Choose logo…'
+            onChanged={() => window.dispatchEvent(new Event('gm:logo-changed'))}
+            preview='/api/logo'
+            previewFallback='/logo.webp'
+          />
+        </div>
+      </Section>
+
+      {/* the brew button's numbers and the chart timer: their own cards under Splash & Logo (the owner, 2026-11-28) */}
+      {/* The seconds on the brew button, over a video or the Original cup (saved with Save). */}
+      <Section title='Brew Button Numbers'>
+        <div className='mt-3'>
+          <div className='flex flex-wrap items-center gap-6'>
+            {/* live preview: the real brew button now in use, with the numbers as they're being set */}
+            <BrewButtonPreview
+              numStyle={{
+                color: formData.brewNumColor || '#ffffff',
+                opacity: (formData.brewNumOpacity ?? 60) / 100,
+                transform: `scale(${(formData.brewNumSize ?? 100) / 100})`,
+              }}
+            />
+            <div className='grid min-w-0 flex-1 grid-cols-1 gap-4 sm:grid-cols-3'>
+              <label className='flex items-center gap-3'>
+                <span className='w-20'>Color</span>
+                <input
+                  type='color'
+                  name='brewNumColor'
+                  value={formData.brewNumColor || '#ffffff'}
+                  onInput={onChange('brewNumColor')}
+                  className='h-9 w-14 cursor-pointer rounded border-0 bg-transparent p-0'
+                />
+              </label>
+              <label className='flex items-center gap-3'>
+                <span className='w-20'>Opacity</span>
+                <input
+                  type='range'
+                  name='brewNumOpacity'
+                  min='0'
+                  max='100'
+                  step='5'
+                  value={formData.brewNumOpacity ?? 60}
+                  onInput={onChange('brewNumOpacity')}
+                  className='range range-sm flex-1'
+                />
+                <span className='w-12 text-right font-semibold tabular-nums'>
+                  {formData.brewNumOpacity ?? 60}%
+                </span>
+              </label>
+              <label className='flex items-center gap-3'>
+                <span className='w-20'>Size</span>
+                <input
+                  type='range'
+                  name='brewNumSize'
+                  min='50'
+                  max='160'
+                  step='5'
+                  value={formData.brewNumSize ?? 100}
+                  onInput={onChange('brewNumSize')}
+                  className='range range-sm flex-1'
+                />
+                <span className='w-12 text-right font-semibold tabular-nums'>
+                  {formData.brewNumSize ?? 100}%
+                </span>
+              </label>
+            </div>
+          </div>
+          <button
+            type='button'
+            className='btn btn-sm btn-ghost mt-3'
+            onClick={() => {
+              setField('brewNumColor', '#ffffff');
+              setField('brewNumOpacity', 60);
+              setField('brewNumSize', 100);
+            }}
+          >
+            Back to default
+          </button>
+        </div>
+      </Section>
+
+      {/* The shot timer, big, in the middle of the chart too: with the button's numbers
+          at 0% opacity, the video shows clear and the time still reads on the chart. */}
+      <Section title='Timer on the Chart'>
+        <div className='mt-3'>
+          <label className='flex items-center gap-3'>
+            <input
+              type='checkbox'
+              className='toggle toggle-sm'
+              checked={!!Number(formData.chartTimer ?? 1)}
+              onChange={e => setField('chartTimer', e.currentTarget.checked ? 1 : 0)}
+            />
+            Show the shot time big in the middle of the chart
+          </label>
+          {!!Number(formData.chartTimer ?? 1) && (
+            <div className='mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2'>
+              <label className='flex items-center gap-3'>
+                <span className='w-20'>Brightness</span>
+                <input
+                  type='range'
+                  name='chartTimerOpacity'
+                  min='5'
+                  max='100'
+                  step='5'
+                  value={formData.chartTimerOpacity ?? 20}
+                  onInput={onChange('chartTimerOpacity')}
+                  className='range range-sm flex-1'
+                />
+                <span className='w-12 text-right font-semibold tabular-nums'>
+                  {formData.chartTimerOpacity ?? 20}%
+                </span>
+              </label>
+              <label className='flex items-center gap-3'>
+                <span className='w-20'>Size</span>
+                <input
+                  type='range'
+                  name='chartTimerSize'
+                  min='40'
+                  max='200'
+                  step='5'
+                  value={formData.chartTimerSize ?? 40}
+                  onInput={onChange('chartTimerSize')}
+                  className='range range-sm flex-1'
+                />
+                <span className='w-12 text-right font-semibold tabular-nums'>
+                  {formData.chartTimerSize ?? 40}%
+                </span>
+              </label>
+            </div>
+          )}
+          <div className='text-base-content/70 mt-3 text-sm'>
+            Tip: set the brew button&apos;s number opacity to 0% to see its video fully, and read
+            the time on the chart.
+          </div>
+        </div>
+      </Section>
+
       {/* Themes (was Web Settings in General) */}
       <Section title='Themes'>
         {/* the switch first: it decides which of the two below shows (oldStyleOn) */}
-        <label className='flex cursor-pointer items-center gap-2 text-sm font-semibold'>
-          Old style dashboard
-          <span className={oldStyleOn ? 'opacity-40' : ''}>OFF</span>
-          <input
-            type='checkbox'
-            role='switch'
-            className='toggle toggle-primary'
-            checked={oldStyleOn}
-            onChange={e => setOldStyle(e.currentTarget.checked)}
-          />
-          <span className={oldStyleOn ? '' : 'opacity-40'}>ON</span>
-        </label>
-        <div className='text-base-content/60 mt-1 text-xs'>
-          ON: the classic GaggiMate page in a colour theme. OFF: your picture themes.
-        </div>
+        <OldStyleSwitch setField={setField} />
         {oldStyleOn && (
         <div className='mt-4 grid grid-cols-1 gap-4 md:grid-cols-2'>
           <SettingsFormField label='Color theme' htmlFor='webui-theme' noMargin>
@@ -1093,7 +1276,8 @@ export function ThemesTab({
         />
 
         <hr className='border-base-content/10 my-6' />
-        {/* Pictures, the brew button's numbers and the chart timer, each in its own card (user 2026-10-02) */}
+        {/* Pictures, in its own card (user 2026-10-02); the numbers and the chart timer are cards of their own
+            under Splash & Logo (the owner, 2026-11-28) */}
         <div className='bg-base-200/70 rounded-xl p-4'>
           <h3 className='mb-1 text-base font-semibold'>Pictures</h3>
           <div className='mt-3'>
@@ -1120,173 +1304,6 @@ export function ThemesTab({
               }}
             />
           </div>
-        </div>
-
-        {/* The seconds on the brew button, over a video or the Original cup (saved with Save). */}
-        <div className='bg-base-200/70 mt-4 rounded-xl p-4'>
-          <h3 className='mb-3 text-base font-semibold'>Brew Button Numbers</h3>
-          <div className='flex flex-wrap items-center gap-6'>
-            {/* live preview: the real brew button now in use, with the numbers as they're being set */}
-            <BrewButtonPreview
-              numStyle={{
-                color: formData.brewNumColor || '#ffffff',
-                opacity: (formData.brewNumOpacity ?? 60) / 100,
-                transform: `scale(${(formData.brewNumSize ?? 100) / 100})`,
-              }}
-            />
-            <div className='grid min-w-0 flex-1 grid-cols-1 gap-4 sm:grid-cols-3'>
-              <label className='flex items-center gap-3'>
-                <span className='w-20'>Color</span>
-                <input
-                  type='color'
-                  name='brewNumColor'
-                  value={formData.brewNumColor || '#ffffff'}
-                  onInput={onChange('brewNumColor')}
-                  className='h-9 w-14 cursor-pointer rounded border-0 bg-transparent p-0'
-                />
-              </label>
-              <label className='flex items-center gap-3'>
-                <span className='w-20'>Opacity</span>
-                <input
-                  type='range'
-                  name='brewNumOpacity'
-                  min='0'
-                  max='100'
-                  step='5'
-                  value={formData.brewNumOpacity ?? 60}
-                  onInput={onChange('brewNumOpacity')}
-                  className='range range-sm flex-1'
-                />
-                <span className='w-12 text-right font-semibold tabular-nums'>
-                  {formData.brewNumOpacity ?? 60}%
-                </span>
-              </label>
-              <label className='flex items-center gap-3'>
-                <span className='w-20'>Size</span>
-                <input
-                  type='range'
-                  name='brewNumSize'
-                  min='50'
-                  max='160'
-                  step='5'
-                  value={formData.brewNumSize ?? 100}
-                  onInput={onChange('brewNumSize')}
-                  className='range range-sm flex-1'
-                />
-                <span className='w-12 text-right font-semibold tabular-nums'>
-                  {formData.brewNumSize ?? 100}%
-                </span>
-              </label>
-            </div>
-          </div>
-          <button
-            type='button'
-            className='btn btn-sm btn-ghost mt-3'
-            onClick={() => {
-              setField('brewNumColor', '#ffffff');
-              setField('brewNumOpacity', 60);
-              setField('brewNumSize', 100);
-            }}
-          >
-            Back to default
-          </button>
-        </div>
-
-        {/* The shot timer, big, in the middle of the chart too: with the button's numbers
-            at 0% opacity, the video shows clear and the time still reads on the chart. */}
-        <div className='bg-base-200/70 mt-4 rounded-xl p-4'>
-          <h3 className='mb-3 text-base font-semibold'>Timer on the Chart</h3>
-          <label className='flex items-center gap-3'>
-            <input
-              type='checkbox'
-              className='toggle toggle-sm'
-              checked={!!Number(formData.chartTimer ?? 1)}
-              onChange={e => setField('chartTimer', e.currentTarget.checked ? 1 : 0)}
-            />
-            Show the shot time big in the middle of the chart
-          </label>
-          {!!Number(formData.chartTimer ?? 1) && (
-            <div className='mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2'>
-              <label className='flex items-center gap-3'>
-                <span className='w-20'>Brightness</span>
-                <input
-                  type='range'
-                  name='chartTimerOpacity'
-                  min='5'
-                  max='100'
-                  step='5'
-                  value={formData.chartTimerOpacity ?? 20}
-                  onInput={onChange('chartTimerOpacity')}
-                  className='range range-sm flex-1'
-                />
-                <span className='w-12 text-right font-semibold tabular-nums'>
-                  {formData.chartTimerOpacity ?? 20}%
-                </span>
-              </label>
-              <label className='flex items-center gap-3'>
-                <span className='w-20'>Size</span>
-                <input
-                  type='range'
-                  name='chartTimerSize'
-                  min='40'
-                  max='200'
-                  step='5'
-                  value={formData.chartTimerSize ?? 40}
-                  onInput={onChange('chartTimerSize')}
-                  className='range range-sm flex-1'
-                />
-                <span className='w-12 text-right font-semibold tabular-nums'>
-                  {formData.chartTimerSize ?? 40}%
-                </span>
-              </label>
-            </div>
-          )}
-          <div className='text-base-content/70 mt-3 text-sm'>
-            Tip: set the brew button&apos;s number opacity to 0% to see its video fully, and read
-            the time on the chart.
-          </div>
-        </div>
-      </Section>
-
-      {/* Splash & Logo: the machine's own pictures, in their own card (user 2026-10-08) */}
-      <Section title='Splash & Logo'>
-        {/* Splash screen: the machine's switch, saved the moment it's flipped (2026-11-24) */}
-        <div className='mt-3'>
-          <ToggleField
-            label='Show Splash Screen'
-            htmlFor='splashEnabled'
-            checked={!!formData.showSplash}
-            onChange={() => {
-              const on = !formData.showSplash;
-              onFieldStored('showSplash', on); // stored at once: not an unsaved change
-              rememberSplash(on);
-              fetch('/api/settings', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-                body: `showSplash=${on ? 1 : 0}`,
-              }).catch(() => {});
-            }}
-          />
-          <ImagePicker
-            endpoint='/api/splash'
-            resetEndpoint='/api/splash-reset'
-            maxSide={1024}
-            chooseLabel='Choose image…'
-            preview='/api/splash'
-            previewFallback='/splash.webp'
-          />
-        </div>
-        <div className='border-base-content/10 mt-5 border-t pt-4'>
-          <div className='font-medium'>Sidebar Logo</div>
-          <ImagePicker
-            endpoint='/api/logo'
-            resetEndpoint='/api/logo-reset'
-            maxSide={600}
-            chooseLabel='Choose logo…'
-            onChanged={() => window.dispatchEvent(new Event('gm:logo-changed'))}
-            preview='/api/logo'
-            previewFallback='/logo.webp'
-          />
         </div>
       </Section>
     </div>

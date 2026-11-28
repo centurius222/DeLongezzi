@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import { computed } from '@preact/signals';
 import { machine } from '../../../services/ApiService.js';
 import Section from '../../../components/Card.jsx';
@@ -65,6 +65,9 @@ function TankDistanceField({ id, label, value, onChange, onUseCurrent }) {
 // trip turns it red without reloading the page (the settings form is cached).
 export function HeatUpCheckCell({ formData = {}, setField }) {
   const [live, setLive] = useState(null);
+  // the owner, 2026-11-28: once the switch is moved to off, a "Restart now" button shows (clears a trip)
+  const [offNow, setOffNow] = useState(false);
+  const [restarting, setRestarting] = useState(false);
   useEffect(() => {
     const load = () =>
       fetch('/api/settings', { cache: 'no-store' })
@@ -77,6 +80,63 @@ export function HeatUpCheckCell({ formData = {}, setField }) {
   }, []);
   const on = live ? live.on : !!formData.heatUpCheck;
   const trip = live ? live.trip : formData.heatUpTrip;
+  // the heat-up check itself tripped: the switch blinks (another stop isn't this switch's doing)
+  const stopped = on && !!trip;
+  // "Restart now" (the owner, 2026-11-28): after the restart the button goes by itself, once the machine
+  // answers again (it went quiet, or its uptime started over); no page reload
+  const restartWatch = useRef(0);
+  useEffect(() => () => clearTimeout(restartWatch.current), []);
+  const uptimeNow = () => {
+    const ac = new AbortController();
+    const t = setTimeout(() => ac.abort(), 2000); // a restarting machine doesn't answer: give up quickly
+    return fetch('/api/diagnostics', { cache: 'no-store', signal: ac.signal })
+      .then(r => (r.ok ? r.json() : null))
+      .then(d => (d && typeof d.uptime === 'number' ? d.uptime : null))
+      .catch(() => null)
+      .finally(() => clearTimeout(t));
+  };
+  const restartNow = async () => {
+    setRestarting(true);
+    const before = await uptimeNow();
+    try {
+      // the same restart as Save & Restart, nothing else sent (WebUIPlugin handleSettings)
+      await fetch('/api/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: 'restart=1',
+      });
+    } catch {
+      setRestarting(false);
+      return;
+    }
+    const started = Date.now();
+    let wentDown = false;
+    const check = async () => {
+      const up = await uptimeNow();
+      if (up === null) {
+        wentDown = true;
+      } else if (wentDown || (before !== null && up < before)) {
+        // back after the restart: the button goes and the box shows the machine as it is now
+        setRestarting(false);
+        setOffNow(false);
+        fetch('/api/settings', { cache: 'no-store' })
+          .then(r => (r.ok ? r.json() : null))
+          .then(d => {
+            if (!d) return;
+            setLive({ on: !!d.heatUpCheck, trip: d.heatUpTrip || null });
+          })
+          .catch(() => {});
+        return;
+      }
+      // not back after a minute: the button can be pressed again
+      if (Date.now() - started > 60000) {
+        setRestarting(false);
+        return;
+      }
+      restartWatch.current = setTimeout(check, 1000);
+    };
+    restartWatch.current = setTimeout(check, 1500);
+  };
   const when = trip
     ? new Date(Date.now() - trip.ago * 1000).toLocaleTimeString([], {
         hour: '2-digit',
@@ -94,11 +154,12 @@ export function HeatUpCheckCell({ formData = {}, setField }) {
         <span className='font-semibold'>Heat-up check - Safety feature</span>
         <input
           type='checkbox'
-          className='toggle'
+          className={`toggle${stopped ? ' dlz-blink' : ''}${on ? '' : ' dlz-toggle-off'}`}
           checked={on}
           onChange={() => {
             setField?.('heatUpCheck', !on);
             setLive(l => ({ trip: l?.trip ?? formData.heatUpTrip ?? null, on: !on }));
+            setOffNow(on); // moved to off: "Restart now" shows; back on: it goes
             fetch('/api/settings', {
               method: 'POST',
               headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -107,18 +168,33 @@ export function HeatUpCheckCell({ formData = {}, setField }) {
           }}
         />
       </label>
+      {offNow && !on && (
+        // under the switch, in Save & Restart's colour
+        <div className='mt-2 flex justify-end'>
+          <button type='button' className='btn btn-secondary btn-sm' disabled={restarting} onClick={restartNow}>
+            {restarting ? 'Restarting…' : 'Restart now'}
+          </button>
+        </div>
+      )}
       <p className='text-base-content/70 mt-1 text-sm'>
         If this box is red, the heater and pump are off. Restart the machine to heat again.
       </p>
+      {/* the owner, 2026-11-28: after a trip its message shows here, above the line below, which always stays */}
+      {trip && (
+        <p className='text-base-content/70 mt-1 text-sm'>
+          {`Tripped at ${when}: no rise in 60 seconds at full power, ${trip.from.toFixed(1)} → ${trip.to.toFixed(1)} °C, target ${Math.round(trip.target)} °C. Heater and pump are off until a restart.`}
+        </p>
+      )}
       <p className='text-base-content/70 mt-1 text-sm'>
-        {trip ? (
-          `Tripped at ${when}: no rise in 60 seconds at full power, ${trip.from.toFixed(1)} → ${trip.to.toFixed(1)} °C, target ${Math.round(trip.target)} °C. Heater and pump are off until a restart.`
+        Turns the heater off if 60 seconds at full power does not raise the temperature by 5
+        °C (stuck probe). Keep on.{' '}
+        {/* the owner, 2026-11-28: while it's off, the red part says so and what to do; its underline blinks */}
+        {on ? (
+          <span className='font-semibold text-red-500'>Turn off only while troubleshooting.</span>
         ) : (
-          <>
-            Turns the heater off if 60 seconds at full power does not raise the temperature by 5
-            °C (stuck probe). Keep on.{' '}
-            <span className='font-semibold text-red-500'>Turn off only while troubleshooting.</span>
-          </>
+          <span className='dlz-blink-underline font-semibold text-red-500'>
+            Heat-up check is OFF. Turn it back on when troubleshooting is done.
+          </span>
         )}
       </p>
     </div>

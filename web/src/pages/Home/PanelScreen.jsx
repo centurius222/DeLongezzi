@@ -164,11 +164,12 @@ export function PanelScreen({ theme }) {
   // FLUSH lit: the machine says a flush runs, or this page asked for one under 2 s ago and the
   // status hasn't shown it yet (it expires by itself, so a refused flush never stays lit).
   const flushing = runKind === 'flush' || ds.flushAsked;
-  // No link, or the machine stopped for safety: the panel dims and every button is off, except
-  // SETTINGS, which only opens a page, so there is always a way off the panel.
+  // No link: the panel dims and every button is off, except SETTINGS, which only opens a page, so
+  // there is always a way off the panel. A safety stop no longer dims it (the owner, 2026-11-28: the
+  // front page stays as if nothing happened); the machine itself refuses heater and pump commands
+  // until a restart (GaggiMateController errorState).
   const offline = !machine.value.connected;
-  const halted = (machine.value.status.machineError || 0) !== 0;
-  const dead = offline || halted;
+  const dead = offline;
 
   // From Standby the heater is off: WATER's first tap only wakes the machine into water mode, and
   // WATER flashes until the temperature is reached; the second tap starts (the owner, 2026-10-31).

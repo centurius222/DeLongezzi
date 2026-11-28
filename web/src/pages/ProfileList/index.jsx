@@ -48,6 +48,7 @@ import { buildStatisticsProfileHref } from '../Statistics/utils/statisticsRoute.
 import { countsWeight, drawnProfile, shown, weightOf } from '../../utils/stopBy.js';
 import { parseBinaryIndex } from '../ShotHistory/parseBinaryIndex.js';
 import { fetchWhenNotBusy } from '../../utils/busyFetch.js';
+import { HealthLight } from '../../components/HealthLight.jsx';
 
 Chart.register(
   LineController,
@@ -998,7 +999,10 @@ export function ProfileList() {
   return (
     <>
       <div className='mb-4'>
-        <h1 className='text-2xl font-bold sm:text-3xl'>Profiles</h1>
+        <div className='flex flex-row items-center justify-between gap-2'>
+          <h1 className='text-2xl font-bold sm:text-3xl'>Profiles</h1>
+          <HealthLight />
+        </div>
         {/* the owner, 2026-11-26: the site installs a profile straight onto the machine (it asks for its address) */}
         <p className='text-base-content/70 mt-1 text-sm'>
           Install more custom profiles:{' '}

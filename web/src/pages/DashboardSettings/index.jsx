@@ -48,6 +48,7 @@ import {
 } from '../../utils/dashboardManager.js';
 import { METRIC_DEFINITIONS } from '../../utils/metricDefinitions.js';
 import { PANEL_DEFINITIONS, SPACER_ID, SPACER_DEFINITION } from '../../utils/panelDefinitions.js';
+import { HealthLight } from '../../components/HealthLight.jsx';
 
 // embedded: inside Settings > Dashboard under its Simple | Advanced | Custom choice (no page
 // title, and opening it doesn't switch to Custom; changing an option still does).
@@ -105,6 +106,7 @@ export function DashboardSettings({ embedded = false } = {}) {
       {!embedded && (
         <div className='mb-4 flex flex-row items-center gap-2'>
           <h2 className='flex-grow text-2xl font-bold sm:text-3xl'>Dashboard Settings</h2>
+          <HealthLight />
         </div>
       )}
 

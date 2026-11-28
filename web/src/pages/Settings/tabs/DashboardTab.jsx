@@ -6,6 +6,7 @@ import {
 } from '../../../utils/dashboardManager.js';
 import { DashboardSettings } from '../../DashboardSettings/index.jsx';
 import Section from '../../../components/Card.jsx';
+import { OldStyleSwitch } from './GeneralTab.jsx';
 
 const SUMMARY = {
   [DASHBOARD_MODES.SIMPLE]: 'Simple: pressure, flow, temperature and weight, no recent shots.',
@@ -61,13 +62,15 @@ function DashboardPreview({ small = false }) {
 // Settings > Dashboard (user 2026-10-08): the dashboard's look in one place. Simple and Advanced
 // are ready-made; Custom shows every option (the pencil's page), and changing any of them
 // switches to Custom. Kept in this browser, applied at once (no Save needed).
-export function DashboardTab() {
+export function DashboardTab({ setField } = {}) {
   const mode = dashboardModeSignal.value;
   const custom = mode === DASHBOARD_MODES.CUSTOM;
   return (
     <div className='space-y-4 sm:space-y-6'>
       <Section title='Dashboard'>
-        <div className='join'>
+        {/* the same switch as in Settings > Themes (the owner, 2026-11-28) */}
+        <OldStyleSwitch setField={setField} />
+        <div className='join mt-4'>
           {MODES.map(([value, label]) => (
             <button
               key={value}

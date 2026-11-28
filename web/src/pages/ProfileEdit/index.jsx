@@ -20,6 +20,7 @@ import { ExtendedProfileForm } from './ExtendedProfileForm.jsx';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { faFileExport } from '@fortawesome/free-solid-svg-icons/faFileExport';
 import { prepareForSave } from '../../utils/stopBy.js';
+import { HealthLight } from '../../components/HealthLight.jsx';
 
 Chart.register(
   LineController,
@@ -154,6 +155,7 @@ export function ProfileEdit() {
         <h2 className='flex-grow text-2xl font-bold sm:text-3xl'>
           {params.id === 'new' ? 'Create Profile' : `Edit ${data.label}`}
         </h2>
+        <HealthLight />
         {data?.type === 'standard' && pressureAvailable.value && (
           <button
             onClick={() => onConvert()}

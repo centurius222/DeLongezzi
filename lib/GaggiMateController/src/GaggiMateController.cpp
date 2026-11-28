@@ -328,6 +328,11 @@ void GaggiMateController::handlePingTimeout() {
     this->pump->setPower(0);
     this->valve->set(false);
     this->alt->set(false);
+    // A communication timeout must not turn a latched thermal fault into a recoverable error (upstream
+    // GaggiMate's guard; the owner 2026-11-28: "fix 1 with upstream guard"). Without it a 20 s link stall
+    // during a safety stop (error 4) became TIMEOUT, and the next ping cleared it: heat commands came back.
+    if (errorState != ERROR_CODE_NONE && errorState != ERROR_CODE_TIMEOUT)
+        return;
     // On the healthy->timeout transition, drop the BLE link. An in-band error
     // notify can be silently swallowed on a wedged GATT (the failure mode this
     // is here to recover from), but LL_TERMINATE_IND propagates reliably at

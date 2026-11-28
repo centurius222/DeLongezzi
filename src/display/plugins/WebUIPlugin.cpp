@@ -3375,6 +3375,8 @@ static void beat() {
     lastBeat.magic = BEAT_MAGIC;
 }
 
+int dlzHealthFaults(); // Health light (owner 2026-11-28): bits of what Diagnostics shows red; -1 = starting up
+
 void WebUIPlugin::loop() {
     beat();
     // The Debug log's 24 h (#180) and its waiting lines (#4) are the background task's, once a
@@ -3500,6 +3502,7 @@ void WebUIPlugin::loop() {
         statusDoc["pw"] = controller->getCurrentPumpPower();
         statusDoc["hp"] = controller->getCurrentHeaterPower();
         statusDoc["err"] = controller->getError(); // 0 = fine; latched until a restart (Controller::onError)
+        statusDoc["hf"] = dlzHealthFaults(); // the Health light on the menu pages (owner 2026-11-28)
 
         if (controller->getClientController()->getClient() != nullptr &&
             controller->getClientController()->getClient()->isConnected()) {
@@ -5421,5 +5424,45 @@ void fillMergedDiagnostics(JsonDocument &doc) {
     act["errorCode"] = d.errorCode;
     doc["actuators"] = act;
 }
+
+// Health light: 1 = temperature probe faulty/missing, 2 = pressure sensor not answering,
+// 4 = controller error (safety stop or link timeout). -1 for the first 15 s after a start: the
+// controller half waits 5 s before it creates the sensors, so "missing" would be wrong then.
+// The pressure sensor counts as missing only after 5 missed checks in a row (25 s; the owner,
+// 2026-11-28: it's either connected or not), so one missed answer (pump noise) never shows red.
+// One answer brings it back at once. Read at most every 5 s: the pressure check is a live I2C probe.
+int dlzHealthFaults() {
+    // once past the first 15 s, never again: millis() starts over from 0 after about 49.7 days
+    static bool started = false;
+    if (!started) {
+        if (millis() < 15000)
+            return -1;
+        started = true;
+    }
+    static unsigned long lastRead = 0;
+    static int bits = 0;
+    static int adsMisses = 0;
+    if (lastRead == 0 || millis() - lastRead >= 5000) {
+        lastRead = millis();
+        GmDiagnosticsMirror d;
+        bits = 0;
+        if (getGmDiagnosticsMirror(d)) {
+            if (!d.maxPresent)
+                bits |= 1;
+            if (d.adsConnected)
+                adsMisses = 0;
+            else if (adsMisses < 5)
+                adsMisses++;
+            if (adsMisses >= 5)
+                bits |= 2;
+            if (d.errorCode != 0)
+                bits |= 4;
+        }
+    }
+    return bits;
+}
+#endif
+#ifndef GAGGIMATE_MERGED
+int dlzHealthFaults() { return 0; }
 #endif
 
