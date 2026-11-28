@@ -4,13 +4,13 @@
 // anything that would change a real machine shows a short note. Nothing is sent anywhere; a
 // reload starts over.
 import { DemoMachine } from './machine.js';
-import { CUSTOM_THEMES, VIDEOS, DIAGNOSTICS, WATERLEVEL, SCALES_INFO } from './recorded.js';
+import { CUSTOM_THEMES, VIDEOS, DIAGNOSTICS, WATERLEVEL, SCALES_INFO, BEANS } from './recorded.js';
 
 const machine = new DemoMachine();
 const themes = structuredClone(CUSTOM_THEMES);
 const videos = structuredClone(VIDEOS);
 const effects = { effects: [] }; // #209: BREW effects, kept in this browser only
-let beans = [];
+let beans = structuredClone(BEANS); // the release's bean list (v2.3.0)
 const startedAt = Date.now();
 
 // ---- demo tag and notes --------------------------------------------------------------------------
@@ -84,17 +84,22 @@ const HINTS = [
   { id: 'menu', anchor: '.fab .btn-circle', text: 'Open the menu, then hold the logo for themes', sides: ['right', 'above'] },
   {
     id: 'brew',
-    anchor: "[data-slot='manual'] [data-slot='brew']",
+    anchor: "[data-slot='manual'] [data-slot='brew'], .panel-stage button[aria-label='Start']",
     text: "Press to brew. You can change the number's colour, opacity and size in Settings.",
     sides: ['below', 'above', 'right', 'left'],
   },
-  { id: 'weight', anchor: "[data-slot='manual'] [aria-label='Weight: tap to tare']", text: 'Tap to zero the scale', sides: ['below', 'above', 'left', 'right'] },
+  {
+    id: 'weight',
+    anchor: "[data-slot='manual'] [aria-label='Weight: tap to tare'], .panel-stage [aria-label='Tare']",
+    text: 'Tap to zero the scale',
+    sides: ['below', 'above', 'left', 'right'],
+  },
   {
     id: 'pressure',
-    anchor: "[data-slot='manual'] [data-part='pressure-row']",
+    anchor: "[data-slot='manual'] [data-part='pressure-row'], .panel-stage [role='slider'][aria-label='Pressure']",
     text: 'Slide to change pressure, even mid-shot',
     sides: ['below', 'above'],
-    // the slider's knob
+    // the slider's knob (on the picture front the element is the knob itself)
     spot: el => {
       const input = el.querySelector('input[type=range]');
       if (!input) return center(el.getBoundingClientRect());
@@ -106,7 +111,13 @@ const HINTS = [
     },
   },
   // the label goes right under the ring, inside the chart
-  { id: 'chart', anchor: "[data-slot='manual'] [data-card='chart']", text: 'Tap to enlarge', sides: ['below', 'above'], nearSpot: true },
+  {
+    id: 'chart',
+    anchor: "[data-slot='manual'] [data-card='chart'], .panel-stage [title='Tap to enlarge or shrink']",
+    text: 'Tap to enlarge',
+    sides: ['below', 'above'],
+    nearSpot: true,
+  },
 ];
 const dismissed = new Set();
 const shown = new Map(); // hint -> { label, ring }
@@ -188,12 +199,27 @@ function placeLabel(el, r, spot, sides, taken, avoid) {
 
 function layoutHints() {
   for (const hint of HINTS) if (hint.doneWhen?.()) dismissed.add(hint.id);
-  const ready = document.querySelector("[data-slot='manual']") && !document.querySelector('[aria-label="Dismiss splash screen"]');
+  // the Manual screen or the picture front (v2.3.0 opens on the Neo theme's panel)
+  const ready =
+    (document.querySelector("[data-slot='manual']") || document.querySelector('.panel-stage')) &&
+    !document.querySelector('[aria-label="Dismiss splash screen"]');
   const taken = [];
   for (const hint of HINTS) {
-    const anchor = ready && !dismissed.has(hint.id) && document.querySelector(hint.anchor);
-    const spot = anchor && (hint.spot ? hint.spot(anchor) : center(anchor.getBoundingClientRect()));
-    const r = anchor && onTop(anchor, spot);
+    // the first match that is on screen and on top (the menu's logo and the panel's are both there)
+    let anchor = null;
+    let spot = null;
+    let r = null;
+    if (ready && !dismissed.has(hint.id))
+      for (const el of document.querySelectorAll(hint.anchor)) {
+        const at = hint.spot ? hint.spot(el) : center(el.getBoundingClientRect());
+        const box = onTop(el, at);
+        if (box) {
+          anchor = el;
+          spot = at;
+          r = box;
+          break;
+        }
+      }
     const els = shown.get(hint);
     if (!r) {
       if (els) els.label.hidden = els.ring.hidden = true;

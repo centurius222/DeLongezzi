@@ -143,8 +143,9 @@ export class ShotRun {
     if (!reason && this.t - this.phaseStart >= (phase.duration || 30) * 1000) reason = EXIT.duration;
     if (!reason && this.t >= 120000) reason = EXIT.duration; // safety stop
     if (!reason) return;
-    // a weight target ends the shot; any other target moves on to the next phase
-    if (reason === EXIT.volumetric || this.phaseIndex === this.phases.length - 1) {
+    // any target moves on to the next phase, as on the machine; the last phase's end ends the shot
+    // (v2.3.0: the release's profiles have weight targets in earlier phases too, e.g. Classic's 4 g)
+    if (this.phaseIndex === this.phases.length - 1) {
       this.finish(reason);
       return;
     }

@@ -30,16 +30,11 @@ function volumeTarget(profile) {
 
 export class DemoMachine {
   constructor() {
+    // v2.3.0: the release's own settings (recorded.js), so the demo opens like a freshly flashed
+    // board: the Neo theme's picture front, "Auto themes by date" off (with it on, a dated theme
+    // locks the theme picker), its brew video and chart timer.
     this.settings = structuredClone(SETTINGS);
-    // Opens with Christmas and "Auto themes by date" off: with it on, a dated theme (all of
-    // October: Halloween) locks the theme picker, so visitors couldn't try the others.
-    this.settings.holidayMode = 'uchristmasday';
     this.settings.keepTheme = true;
-    // the brew button for the plain page and themes without their own video: "Default1"
-    this.settings.brewVideo = 'vyubdtmnquk';
-    // the shot timer over the chart, at 45 %
-    this.settings.chartTimer = 1;
-    this.settings.chartTimerSize = 45;
     this.profiles = structuredClone(PROFILES);
     if (!this.profiles.some(p => p.selected) && this.profiles.length) this.profiles[0].selected = true;
     this.mode = MODE.MANUAL; // opens on the Manual screen, where the themes show
@@ -49,7 +44,7 @@ export class DemoMachine {
     this.weight = 0;
     this.process = null;
     this.run = null;
-    this.manualPressure = 9;
+    this.manualPressure = 8.2; // the release's Manual pressure (DEFAULT_MANUAL_PRESSURE)
     this.manualWeight = 36; // "Stop at" on: a manual shot ends at 36 g
     this.sockets = new Set();
     this.shots = [];
