@@ -110,7 +110,8 @@ Everything this build uses, 28 parts with pictures and shop links: **[parts list
 
 The file holds the firmware, 66 custom themes, 13 brew-button videos and pictures, 6 profiles and the bean list,
 with no Wi-Fi details or passwords in it. Writing it replaces everything on the board
-(settings, shots, profiles, themes, videos). The SHA-256 is in the release notes.
+(settings, shots, profiles, themes, videos). The SHA-256 is in the release notes, to check your download; a file you
+build yourself gets a different one (why: see [Build from source](#build-from-source)).
 
 <h2></h2>
 
@@ -149,6 +150,9 @@ with no Wi-Fi details or passwords in it. Writing it replaces everything on the 
   the release file once first; `pio run -t upload` then updates the program on top.
 - **The full 16 MB file:** `bash scripts/build_release.sh` (on Windows use WSL) builds it the same way as the release: the program
   plus the storage (themes, videos and the bean list in `storage/`, profiles in `data/p`); the fonts are in the page itself.
+- **Your file vs. the release:** built at the release's tag, the first 4,259,840 bytes (bootloader, partition table,
+  program) match the release byte for byte; the storage after them holds the same files, but mklittlefs stores a few
+  folder times from the moment of your build, so the whole file's SHA-256 differs. Check: `cmp -n 4259840 <yours> <release>`.
 - The web page is committed ready-built in `src/display/webassets/`. After changing `web/`, run
   `scripts/build_webui.sh` (bash, Node 20.19+ or 22.12+ with npm, gzip and python3; on Windows use WSL); the next `pio run` builds the new page in (the page's
   checksum is written into `web_ui_blob.S`).
