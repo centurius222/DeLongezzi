@@ -88,17 +88,25 @@ Everything this build uses, 28 parts with pictures and shop links: **[parts list
 
 ## Flash the firmware
 1. **Easiest:** the ⚡ <a href="https://centurius222.github.io/DeLongezzi/flasher/"><sub><img src="docs/web-flasher-button.png" alt="WEB FLASHER" height="16"></sub></a>, nothing to install
-   (Chrome on a computer, USB data cable). When flashing, pick the port named USB JTAG/serial debug unit; if no port shows up,
-   hold BOOT while you plug it in, then let go. Flashing takes a few minutes (16 MB file).
+   (Chrome on a computer, USB data cable). Plug the cable into the board's **USB** socket, not COM/UART: the Wi-Fi question
+   after flashing only comes through USB. When flashing, pick the port named USB JTAG/serial debug unit; if no port shows up,
+   hold BOOT while you plug it in, then let go. If it asks to **Erase device**, either answer works (the file replaces
+   everything anyway). Flashing takes a few minutes (16 MB file).
 2. **Or by hand:** download `delongezzi-v2.3.0.bin` from [Releases](https://github.com/centurius222/DeLongezzi/releases/latest)
-   and write it with [esptool](https://github.com/espressif/esptool):
+   and write it with [esptool](https://github.com/espressif/esptool) (needs Python 3; install it as its
+   [installation page](https://docs.espressif.com/projects/esptool/en/latest/esp32s3/installation.html) says, usually
+   `pip install esptool`). Open a terminal in the folder with the file and run:
    ```sh
    esptool.py --chip esp32s3 erase_flash
    esptool.py --chip esp32s3 write_flash 0x0 delongezzi-v2.3.0.bin
    ```
-   With more than one ESP32 on USB, add `--port <port>` after `--chip esp32s3` in both lines.
+   With more than one ESP32 on USB, unplug the others, or add `--port <port>` after `--chip esp32s3` in both lines (the port
+   that appears when you plug the board in: `COM5` style on Windows, `/dev/ttyACM0` on Linux, `/dev/cu.usbmodem…` on macOS).
+   If esptool can't connect, hold BOOT while you plug the board in, then let go, and run it again.
 3. **Or build it yourself:** see [Build from source](#build-from-source) below (it makes the full 16 MB file). Write it
-   with the two esptool lines in step 2, run in the repo folder, with your file's name (`delongezzi-<version>.bin`).
+   with the two esptool lines in step 2, run in the repo folder, with your file's name (`delongezzi-<version>.bin`). On
+   Windows (WSL), copy the file to Windows first (e.g. `cp delongezzi-*.bin /mnt/c/Users/<you>/Downloads/`) and run them
+   there: WSL can't see the board's USB port without extra setup.
 
 The file holds the firmware, 66 custom themes, 13 brew-button videos and pictures, 6 profiles and the bean list,
 with no Wi-Fi details or passwords in it. Writing it replaces everything on the board
@@ -127,6 +135,8 @@ with no Wi-Fi details or passwords in it. Writing it replaces everything on the 
 <h2></h2>
 
 ## Build from source
+- **Get the source:** `git clone --branch v2.3.0 https://github.com/centurius222/DeLongezzi.git`, then `cd DeLongezzi`;
+  run every command below in that folder.
 - [PlatformIO](https://platformio.org) Core, with the `pio` command working in your terminal (check with `pio --version`;
   see PlatformIO's [Install Shell Commands](https://docs.platformio.org/en/latest/core/installation/shell-commands.html)):
   `pio run` builds `delongezzi-single`; `pio run -t upload`
@@ -137,7 +147,7 @@ with no Wi-Fi details or passwords in it. Writing it replaces everything on the 
 - **Don't use PlatformIO's "Upload Filesystem Image"** (`-t uploadfs`): it replaces the whole storage
   (themes, videos, the bean list, your own profiles and shots) with only the 6 starter profiles. On a blank board, flash
   the release file once first; `pio run -t upload` then updates the program on top.
-- **The full 16 MB file:** `bash scripts/build_release.sh` builds it the same way as the release: the program
+- **The full 16 MB file:** `bash scripts/build_release.sh` (on Windows use WSL) builds it the same way as the release: the program
   plus the storage (themes, videos and the bean list in `storage/`, profiles in `data/p`); the fonts are in the page itself.
 - The web page is committed ready-built in `src/display/webassets/`. After changing `web/`, run
   `scripts/build_webui.sh` (bash, Node 20.19+ or 22.12+ with npm, gzip and python3; on Windows use WSL); the next `pio run` builds the new page in (the page's
