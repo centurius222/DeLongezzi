@@ -61,7 +61,7 @@ Everything this build uses, 28 parts with pictures and shop links (not affiliate
 
 **Step 2. Plumb it:** follow the diagram and the photos above.
 
-**Need more help?** Ask in the [GaggiMate Discord](https://delta2.eu/discord).
+**Need more help?** Ask in the [GaggiMate Discord](https://delta2.eu/discord) or [Claude AI](https://claude.ai).
 
 
 <h2></h2>
@@ -80,7 +80,7 @@ Everything this build uses, 28 parts with pictures and shop links (not affiliate
 
 **Original wiring:** [stock ECP wiring in all four switch positions](https://raw.githubusercontent.com/centurius222/DeLongezzi/main/docs/stock-wiring.png).
 
-**Need more help?** Ask in the [GaggiMate Discord](https://delta2.eu/discord).
+**Need more help?** Ask in the [GaggiMate Discord](https://delta2.eu/discord) or [Claude AI](https://claude.ai).
 
 
 
