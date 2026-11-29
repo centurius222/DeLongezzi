@@ -306,6 +306,13 @@ part and unpack the storage (above).
   opens Settings › Diagnostics, where the details are. The heat-up check switch only switches that
   check (it hides nothing); it blinks only after a real heat-up trip, is amber while off, and
   "Restart now" appears after switching it off.
+- **The temperature freezes after an overheat stop, on purpose** (the owner's choice, 2026-11-28): the
+  shown temperature stays at the trip value until a restart, because `Max31865Thermocouple::loop`
+  returns before reading the probe once the limit is passed (the heater stays off; upstream GaggiMate's
+  code is the same). Keep it that way, don't "fix" it: the frozen reading sends the user to Settings ›
+  Diagnostics to deal with the stop instead of watching the number. Seen 2026-11-28 with the spare's
+  bench test build (`Delongezzi989-benchtest`, its Diagnostics button puts the fake boiler over the
+  shutdown temperature).
 - **Error codes** (`lib/NanoPbComm/src/GaggiMateComm.h`): 0 none, 1 send, 2 receive, 3 protocol,
   4 runaway (heater stopped for safety), 5 timeout (not latched), 6 autotune timeout (PID kept).
 - **Formats:** `PROTOCOL_VERSION` 3 (`lib/NanoPbComm/src/Protocol.h`); `SHOT_LOG_VERSION` 5 and
@@ -364,11 +371,6 @@ top-level `pkr pf tf`) appears when there is a current or last process (`k` what
 ## 12. Open items
 - Unknown page addresses give a blank page (section 8).
 - The header comment of `scripts/build_webui.sh` is outdated: LittleFS holds more than `/p` and `/h` now.
-- After an overheat stop the shown temperature freezes at the trip value until a restart:
-  `Max31865Thermocouple::loop` returns before reading the probe once the limit is passed (the heater
-  stays off; upstream GaggiMate's code is the same). Keeping it live is a sensor-driver change (the
-  owner's OK needed). Found 2026-11-28 with the spare's bench test build (`Delongezzi989-benchtest`,
-  its Diagnostics button puts the fake boiler over the shutdown temperature).
 - Known in v2.3.0 and still in v2.3.2, not fixed (the owner's call; found with a spare-board test bench
   on 2026-11-27):
   - A download is cut when the browser hasn't acknowledged data for 5 s (`CONFIG_ASYNC_TCP_MAX_ACK_TIME=5000`
