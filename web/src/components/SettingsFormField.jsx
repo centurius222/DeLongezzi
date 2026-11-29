@@ -5,10 +5,13 @@ import { faChevronUp } from '@fortawesome/free-solid-svg-icons/faChevronUp';
 import { faLock } from '@fortawesome/free-solid-svg-icons/faLock';
 import { faXmark } from '@fortawesome/free-solid-svg-icons/faXmark';
 
+// defaultText (the owner, 2026-11-28): the firmware's built-in default, shown as "Default = ..." under the field.
+// Keep it in step with src/display/core/Settings.h and constants.h.
 export function SettingsFormField({
   label,
   htmlFor,
   helpText,
+  defaultText,
   children,
   className = '',
   noMargin = false,
@@ -20,6 +23,7 @@ export function SettingsFormField({
       </label>
       {children}
       {helpText && <div className='mt-1 text-xs opacity-70'>{helpText}</div>}
+      {defaultText != null && <div className='mt-1 text-xs opacity-70'>Default = {defaultText}</div>}
     </div>
   );
 }
@@ -30,6 +34,7 @@ export function InputGroupField({
   unit,
   unitAriaLabel,
   helpText,
+  defaultText,
   children,
   noMargin = false,
 }) {
@@ -45,6 +50,7 @@ export function InputGroupField({
         </label>
       </div>
       {helpText && <div className='mt-1 text-xs opacity-70'>{helpText}</div>}
+      {defaultText != null && <div className='mt-1 text-xs opacity-70'>Default = {defaultText}</div>}
     </div>
   );
 }

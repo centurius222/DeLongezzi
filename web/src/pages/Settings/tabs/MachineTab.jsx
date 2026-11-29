@@ -215,6 +215,7 @@ export function MachineTab({ formData, onChange, setField }) {
             unit='°C'
             unitAriaLabel='celsius'
             helpText='Recommended: 120–130 °C (140 at most)'
+            defaultText='130 °C'
             noMargin
           >
             <input
@@ -233,6 +234,7 @@ export function MachineTab({ formData, onChange, setField }) {
             unit='°C'
             unitAriaLabel='celsius'
             helpText='100 at most'
+            defaultText='80 °C'
             noMargin
           >
             <input
@@ -251,6 +253,7 @@ export function MachineTab({ formData, onChange, setField }) {
             unit='°C'
             unitAriaLabel='celsius'
             helpText='Heater and pump turn off above this until a restart (150–170 °C)'
+            defaultText='160 °C'
             noMargin
           >
             <input
@@ -266,6 +269,7 @@ export function MachineTab({ formData, onChange, setField }) {
           </InputGroupField>
         </div>
         <HeatUpCheckCell formData={formData} setField={setField} />
+        <div className='mt-1 text-xs opacity-70'>Default = ON</div>
       </Section>
 
       {/* Machine Hardware Settings */}
@@ -274,6 +278,7 @@ export function MachineTab({ formData, onChange, setField }) {
           <InputGroupField
             label='PID Values'
             htmlFor='pid'
+            defaultText='58.397, 1.027, 249.055'
             unit={
               <>
                 K<sub>p</sub>, K<sub>i</sub>, K<sub>d</sub>
@@ -300,6 +305,7 @@ export function MachineTab({ formData, onChange, setField }) {
               </>
             }
             helpText='Set to 0 to disable feedforward control.'
+            defaultText='0'
             noMargin
           >
             <input
@@ -317,6 +323,7 @@ export function MachineTab({ formData, onChange, setField }) {
             label='Pump Flow Coefficients'
             htmlFor='pumpModelCoeffs'
             helpText='Enter 2 values (flow at 1 bar, flow at 9 bar)'
+            defaultText='10.205, 5.521'
             noMargin
           >
             <input
@@ -332,6 +339,7 @@ export function MachineTab({ formData, onChange, setField }) {
           <InputGroupField
             label='Temperature Offset (°C)'
             htmlFor='temperatureOffset'
+            defaultText='0 °C'
             unit='°C'
             unitAriaLabel='celsius'
             noMargin
@@ -353,6 +361,7 @@ export function MachineTab({ formData, onChange, setField }) {
               htmlFor='pressureScaling'
               unit='bar'
               helpText='Enter the bar rating of the pressure sensor being used'
+              defaultText='16 bar'
               noMargin
             >
               <input
@@ -370,6 +379,7 @@ export function MachineTab({ formData, onChange, setField }) {
           <InputGroupField
             label='Steam Pump Assist'
             htmlFor='steamPumpPercentage'
+            defaultText={pressureAvailable.value ? '0.4 ml/s' : '4 %'}
             unit={pressureAvailable.value ? 'ml/s' : '%'}
             unitAriaLabel={pressureAvailable.value ? 'milliliter per second' : 'percent'}
             helpText={
@@ -406,6 +416,7 @@ export function MachineTab({ formData, onChange, setField }) {
               htmlFor='steamPumpCutoff'
               unit='bar'
               helpText='At how many bars should the pump assist stop. This makes it so the pump will only run when steam is flowing.'
+              defaultText='2 bar'
               noMargin
             >
               <input
@@ -420,7 +431,7 @@ export function MachineTab({ formData, onChange, setField }) {
               />
             </InputGroupField>
           )}
-          <SettingsFormField label='Alt Relay / SSR2 Function' htmlFor='altRelayFunction' noMargin>
+          <SettingsFormField label='Alt Relay / SSR2 Function' htmlFor='altRelayFunction' defaultText='Grind' noMargin>
             <select
               id='altRelayFunction'
               name='altRelayFunction'

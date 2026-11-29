@@ -39,6 +39,33 @@ const MAX_FAULTS = [
   [0x04, 'Over/undervoltage'],
 ];
 
+// Readable words for the controller's error code (the owner, 2026-11-28). Error 4 (the heater stopped for
+// safety) gets its cause from what the board reports: the heat-up check's trip, a probe that reads
+// nothing, or a reading at or above the shutdown temperature (the sensor stops reading there, so it stays).
+function errorWords(code, max, shutdownTemp, heatUpTrip) {
+  switch (code) {
+    case 0:
+      return 'none';
+    case 1:
+      return 'Link error: sending between the two halves failed';
+    case 2:
+      return 'Link error: receiving between the two halves failed';
+    case 3:
+      return "Link error: the two halves' messages don't match";
+    case 4:
+      if (heatUpTrip) return 'Heat-up check tripped (no temperature rise)';
+      if (max && !max.present) return 'Temperature sensor fault';
+      if (max && shutdownTemp && max.temperature >= shutdownTemp) return 'Overheat (above the shutdown temperature)';
+      return 'Heater stopped for safety';
+    case 5:
+      return 'Link timeout (no contact for 20 s), clears by itself';
+    case 6:
+      return 'Autotune timed out (PID values kept)';
+    default:
+      return '';
+  }
+}
+
 function DiagnosticsTab({ formData, setField }) {
   const [diag, setDiag] = useState(null);
   const [error, setError] = useState(null);
@@ -71,6 +98,27 @@ function DiagnosticsTab({ formData, setField }) {
       clearInterval(t);
     };
   }, []);
+
+  // Error 4: the heat-up check's trip and the shutdown temperature as the machine has them now, read once
+  // per stop (the settings form may be older), for the words next to the error code
+  const [stopInfo, setStopInfo] = useState(null);
+  const errorCode = diag?.actuators?.errorCode ?? 0;
+  useEffect(() => {
+    if (errorCode !== 4) {
+      setStopInfo(null);
+      return undefined;
+    }
+    let alive = true;
+    fetch('/api/settings', { cache: 'no-store' })
+      .then(r => (r.ok ? r.json() : null))
+      .then(d => {
+        if (alive && d) setStopInfo({ trip: d.heatUpTrip || null, shutdownTemp: Number(d.shutdownTemp) || null });
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [errorCode]);
 
   const testActive = diag?.diagTest?.active === true;
   const ssrActive = testActive && diag?.diagTest?.heater === true;
@@ -183,7 +231,14 @@ function DiagnosticsTab({ formData, setField }) {
               label='Controller error code'
               value={
                 <span style={{ color: act.errorCode === 0 ? OK_GREEN : FAULT_RED }}>
-                  {act.errorCode === 0 ? 'none' : act.errorCode}
+                  {act.errorCode === 0
+                    ? 'none'
+                    : `${act.errorCode}: ${errorWords(
+                        act.errorCode,
+                        max,
+                        stopInfo?.shutdownTemp ?? (Number(formData?.shutdownTemp) || null),
+                        stopInfo ? stopInfo.trip : formData?.heatUpTrip,
+                      )}`}
                 </span>
               }
             />

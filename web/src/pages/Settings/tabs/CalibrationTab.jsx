@@ -273,6 +273,12 @@ export function CalibrationTab({ formData, onFieldStored }) {
       </Section>
       {/* Pump Flow Tuning Section */}
       <Section title='Pump Flow Calibration'>
+        {/* the owner, 2026-11-28: upstream GaggiMate's calibration, kept as is, not recommended */}
+        <p className='text-base-content/70 mb-3 text-sm'>
+          <span className='font-semibold text-red-500'>Not recommended.</span> This is the original GaggiMate
+          pump calibration: it's tricky to do right and can give odd results, so we suggest keeping the default
+          values (10.205, 5.521).
+        </p>
         {/* The calibration saves straight to the machine. Tell the form, or the
             next Save Settings sends the old coefficients back. */}
         <PumpFlowCalibration
