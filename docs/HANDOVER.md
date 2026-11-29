@@ -1,7 +1,8 @@
 # DeLongezzi: handover
 
 For whoever picks this project up, person or AI. Checked against the code on 2026-10-30 (release
-v2.2.4); sections 1, 2, 3, 5, 6, 8, 9, 10 and 12 updated for v2.3.0 on 2026-11-27. If this file and the
+v2.2.4); sections 1, 2, 3, 5, 6, 8, 9, 10 and 12 updated for v2.3.0 on 2026-11-27, and sections 1, 5,
+6, 7, 8, 9, 10 and 12 for v2.3.1 and v2.3.2 on 2026-11-28. If this file and the
 code disagree, the code is right: fix this file.
 
 ## 1. What it is
@@ -15,13 +16,19 @@ code disagree, the code is right: fix this file.
   `lib/GaggiMateController/src/ControllerConfig.h`). Boiler probe PT1000 through a MAX31865
   (3-wire), pressure through an ADS1115, pump dimmer with zero-cross sensing (PSM), heater SSR,
   water-level touch pin, Bluetooth scales.
-- Released: v2.3.0 (tag `v2.3.0`), built with `scripts/build_release.sh`: the author's build 987, with
-  his machine's 66 themes, 13 brew-button videos, 6 profiles and bean list in the release file, and his
-  machine's settings as the firmware's built-in defaults (section 6); the theme fonts are in the page
-  itself now. Theme backup: `delongezzi-themes-v2.3.0.json` (66 themes). Before publishing it was
-  flashed to a spare board (erased first): it answered as v2.3.0 over Improv, joined Wi-Fi, and its
-  settings matched the machine's except the ones left out on purpose. (v2.2.4 before it: the v2.2.3
-  program, first built entirely from the repo.)
+- Released: v2.3.2 (tag `v2.3.2`, 2026-11-28), built with `scripts/build_release.sh`: v2.3.1 with the
+  built-in Thermal Feedforward Gain (Kf) 0, as on the author's machine. Theme backup:
+  `delongezzi-themes-v2.3.2.json` (the same 66 themes). Not flashed to a test board (only that default
+  changed).
+- v2.3.1 (tag `v2.3.1`, 2026-11-28): the author's build 989 = v2.3.0 + no warning banner anywhere, a
+  "● Health" light on every menu page instead (sections 9 and 10), a clearer heat-up check box, the
+  link-timeout safety fix (section 9), Splash & Logo and the brew-button settings first in Settings ›
+  Themes, and the Old style dashboard switch in Settings › Dashboard too. Written to a spare board
+  (erased first, hash verified); its Wi-Fi check after that was left to the owner.
+- v2.3.0 (2026-11-27): the author's build 987, with that machine's 66 themes, 13 brew-button videos,
+  6 profiles and bean list in the release file, and that machine's settings as the firmware's built-in
+  defaults (section 6); the theme fonts are in the page itself since then. (v2.2.4 before it: the
+  v2.2.3 program, first built entirely from the repo.)
 
 ## 2. Where things are
 | Path | What |
@@ -92,7 +99,7 @@ sdkconfig can't be changed), Node 20.19+ or 22.12+ (Vite 7), Python 3, bash and 
   partition table (0x8000), boot_app0 (0xe000) and program (0x10000), nothing else.
   Same with esptool: `esptool.py --chip esp32s3 --port <board> write_flash 0x10000 firmware.bin`.
 - **Fresh install, wipes everything:**
-  `esptool.py --chip esp32s3 --port <board> erase_flash && esptool.py --chip esp32s3 --port <board> write_flash 0x0 delongezzi-v2.3.0.bin`.
+  `esptool.py --chip esp32s3 --port <board> erase_flash && esptool.py --chip esp32s3 --port <board> write_flash 0x0 delongezzi-v2.3.2.bin`.
 - Or from Chrome: https://centurius222.github.io/DeLongezzi/flasher/ (erase offered, then
   Wi-Fi over USB with Improv; our changes to the flasher are in section 7).
 
@@ -129,6 +136,8 @@ Defaults (since v2.3.0): NVS stays blank in the release file, so a new board sta
 compiled into the firmware. `src/display/core/Settings.h` and `constants.h` hold the author's machine
 settings there (marked `v2.3.0 (the owner)`), except Wi-Fi and hotspot details, passwords, the saved
 scale, the tank calibration and counters; the heat-up check stays on and Manual starts at 93 °C.
+Since v2.3.2 the default PID's last value, the Thermal Feedforward Gain (Kf), is 0 (`DEFAULT_PID` in
+`constants.h`; v2.3.0 and v2.3.1 had 1).
 The tools come with PlatformIO: `mklittlefs` is `~/.platformio/packages/tool-mklittlefs/mklittlefs`
 (PlatformIO installs it only for `pio run -t buildfs`; the script runs that when it's missing),
 `esptool.py` is `python3 ~/.platformio/packages/tool-esptoolpy/esptool.py`, and `boot_app0.bin` is in
@@ -139,7 +148,7 @@ own the plain folders, and stops with a message if one is missing. `storage/` wa
 the v2.2.3 release file. To take a release file's storage out again (to check it, or to start from
 it; leave out its `tag` files, the script makes them), unpack it (works for images mklittlefs made):
 ```sh
-dd if=delongezzi-v2.3.0.bin of=storage.bin bs=4096 skip=$((0x410000/4096)) count=$((0xBE0000/4096))
+dd if=delongezzi-v2.3.2.bin of=storage.bin bs=4096 skip=$((0x410000/4096)) count=$((0xBE0000/4096))
 mklittlefs -u data -b 4096 -p 256 -s 0xBE0000 storage.bin
 ```
 Tested 2026-10-30: a fresh clone at `v2.2.3` built with these steps gives a file with the same
@@ -207,7 +216,8 @@ part and unpack the storage (above).
   old one, update the version and file name in `manifest.json`, the version in
   `flasher/index.html` (title line, button, description) and on the landing page `index.html`,
   push; (6) check that the release's downloaded `.bin` and `flasher/delongezzi-vX.Y.Z.bin` have
-  the SHA-256 from (2); (7) README: the file name in Flash the firmware and the theme backup link in Optional extras; (8) this file: the "Released" line in
+  the SHA-256 from (2); (7) README: the file name in Flash the firmware (the download and the esptool line), the theme backup
+  link in Optional extras and the clone line in Build from source; (8) this file: the "Released" line in
   section 1.
 - **Demo, repo `centurius222/centurius222.github.io`:** it must sit at a site root, because the
   app's addresses all start with `/`. Build with
@@ -215,7 +225,9 @@ part and unpack the storage (above).
   over the site folder, which keeps `custom/`, `vid/`, `holidays/fonts/`, README, LICENSE and
   `.nojekyll`. The fake machine is in `web/src/demo/`: `install.js` replaces the page's WebSocket,
   `/api` requests and uploads; `machine.js` is the machine; `shots.js` runs shots and writes the
-  binary shot formats; `recorded.js` is sample data with every personal field replaced.
+  binary shot formats; `recorded.js` is sample data with every personal field replaced. The fake
+  machine's status must carry every key the page reads (since v2.3.1 also `hf`, section 10), or that
+  part of the page shows as unknown (the Health light grey).
 
 ## 8. Traps and what they cost
 | Trap | Cost if missed | Do this |
@@ -244,7 +256,7 @@ part and unpack the storage (above).
 | The demo under `/<repo>/demo/` instead of a site root | every `/assets`, `/api` and page address breaks | its own `<user>.github.io` repo |
 | `/api/settings` and full flash backups contain the Wi-Fi and Home Assistant passwords | leaked credentials | never print, log, commit or publish them |
 | A crash dump needs that build's exact `firmware.elf` | an undecodable dump | keep the `.elf` of every build you flash; PlatformIO's gdb needs libpython2.7 (else use esp-coredump and addr2line) |
-| An unknown page address | blank page (a stray `{' '}` inside `<Router>` in `web/src/index.jsx`), also on the machine | known bug, still in v2.3.0 |
+| An unknown page address | blank page (a stray `{' '}` inside `<Router>` in `web/src/index.jsx`), also on the machine | known bug, still in v2.3.2 |
 | A machine flashed with v2.2.2 or older has no theme fonts | a theme set to one of them shows the default font | reflash v2.2.3 or later, or `python3 scripts/upload_fonts.py <machine address>` (v2.3.0 and later have the fonts in the page itself) |
 | Hotspot password `delongezzi` is public, and the web page has no login | anyone nearby, or on the network, can run the machine | change the hotspot password; never forward a port to it |
 
@@ -282,9 +294,18 @@ part and unpack the storage (above).
   keeps running; only `ws.cleanupClients()`.
 - **Safety:** ping every 2 s (`PING_INTERVAL`); after 20 s without one (`PING_TIMEOUT_SECONDS`)
   the controller turns heater, pump and valves off. Thermal runaway, sensor fault and the heat-up
-  check give error 4, latched until a restart. `MAX_SAFE_TEMP` is 170 °C; the emergency shutdown
+  check give error 4, latched until a restart; a link timeout no longer overwrites a latched error 4
+  (upstream GaggiMate's guard in `GaggiMateController::handlePingTimeout`, since v2.3.1; before, the
+  next ping cleared it and heat commands came back). `MAX_SAFE_TEMP` is 170 °C; the emergency shutdown
   temperature is a setting (Settings › Machine, 150–170 °C, default 160: `SHUTDOWN_TEMP_*` in
   `constants.h`). Steam is capped at 140 °C, hot water at 100 °C and Manual at 130 °C (same file).
+- **What the page shows** (since v2.3.1): no warning banner anywhere (the old SafetyNote is gone from
+  `web/src/index.jsx`) and the front page doesn't dim during a stop; every menu page has "● Health"
+  at the right end of its title row (`web/src/components/HealthLight.jsx`): red for a latched error
+  (`err`) or anything in `hf` (section 10), grey with no link or while `hf` is -1, green otherwise; it
+  opens Settings › Diagnostics, where the details are. The heat-up check switch only switches that
+  check (it hides nothing); it blinks only after a real heat-up trip, is amber while off, and
+  "Restart now" appears after switching it off.
 - **Error codes** (`lib/NanoPbComm/src/GaggiMateComm.h`): 0 none, 1 send, 2 receive, 3 protocol,
   4 runaway (heater stopped for safety), 5 timeout (not latched), 6 autotune timeout (PID kept).
 - **Formats:** `PROTOCOL_VERSION` 3 (`lib/NanoPbComm/src/Protocol.h`); `SHOT_LOG_VERSION` 5 and
@@ -294,8 +315,12 @@ part and unpack the storage (above).
 ## 10. Protocol reference
 **`evt:status`**, every 500 ms to each open `/ws` client. The web app reads these keys, so renaming
 one breaks it: `tp ct tt pr fl pt m sw wk nw mp mw wm p puid cp cd gp tw bta bt btd br led gtd gtv gt
-gact wl tof rssi lat pw hp err bw cw bc sbat` (`br` counts brews refused because a weight-only profile has
-no scale; `sbat` is the scale's battery, when it reports one). `process` (`a s l e tt pt pp k pi r`, plus
+gact wl tof rssi lat pw hp err hf bw cw bc sbat` (`br` counts brews refused because a weight-only profile has
+no scale; `sbat` is the scale's battery, when it reports one; `hf`, since v2.3.1, the Health light's
+bits from `dlzHealthFaults()` in `WebUIPlugin.cpp`: 1 temperature probe faulty or missing, 2 pressure
+sensor not answering (after 5 missed checks in a row; the checks run every 5 s, the pressure one is a
+live I2C probe), 4 controller error (a safety stop, or a link timeout while it lasts); -1 for the first
+15 s after a start, while the controller half is still starting). `process` (`a s l e tt pt pp k pi r`, plus
 top-level `pkr pf tf`) appears when there is a current or last process (`k` what runs: `shot`, `flush`,
 `steam`, `water`; `pi` the step number; `r` why a weight-stopped shot ended: `scale` or `norise`):
 - brew: `s` is `brew` or `infusion`, `l` the phase name or `Finished`;
@@ -339,7 +364,13 @@ top-level `pkr pf tf`) appears when there is a current or last process (`k` what
 ## 12. Open items
 - Unknown page addresses give a blank page (section 8).
 - The header comment of `scripts/build_webui.sh` is outdated: LittleFS holds more than `/p` and `/h` now.
-- Known in v2.3.0, not fixed (the owner's call; found with a spare-board test bench on 2026-11-27):
+- After an overheat stop the shown temperature freezes at the trip value until a restart:
+  `Max31865Thermocouple::loop` returns before reading the probe once the limit is passed (the heater
+  stays off; upstream GaggiMate's code is the same). Keeping it live is a sensor-driver change (the
+  owner's OK needed). Found 2026-11-28 with the spare's bench test build (`Delongezzi989-benchtest`,
+  its Diagnostics button puts the fake boiler over the shutdown temperature).
+- Known in v2.3.0 and still in v2.3.2, not fixed (the owner's call; found with a spare-board test bench
+  on 2026-11-27):
   - A download is cut when the browser hasn't acknowledged data for 5 s (`CONFIG_ASYNC_TCP_MAX_ACK_TIME=5000`
     in `platformio.ini`, the same as upstream GaggiMate and the library's default; one lost Wi-Fi packet
     and a slow resend). Rare, on fresh downloads only: a broken picture or list. When it cuts an app file
