@@ -3,7 +3,7 @@
 For whoever picks this project up, person or AI. Checked against the code on 2026-10-30 (release
 v2.2.4); sections 1, 2, 3, 5, 6, 8, 9, 10 and 12 updated for v2.3.0 on 2026-11-27, and sections 1, 5,
 6, 7, 8, 9, 10 and 12 for v2.3.1 and v2.3.2 on 2026-11-28, and sections 1, 5, 6, 8, 9 and 12 for
-v2.3.3 the same day. If this file and the
+v2.3.3 the same day, and sections 1, 2, 5, 6, 7, 8 and 12 for v2.3.4. If this file and the
 code disagree, the code is right: fix this file.
 
 ## 1. What it is
@@ -17,7 +17,13 @@ code disagree, the code is right: fix this file.
   `lib/GaggiMateController/src/ControllerConfig.h`). Boiler probe PT1000 through a MAX31865
   (3-wire), pressure through an ADS1115, pump dimmer with zero-cross sensing (PSM), heater SSR,
   water-level touch pin, Bluetooth scales.
-- Released: v2.3.3 (tag `v2.3.3`, 2026-11-28), built with `scripts/build_release.sh`: the author's build
+- Released: v2.3.4 (tag `v2.3.4`, 2026-11-28), built with `scripts/build_release.sh`: v2.3.3 + the
+  author's 8 saved brew-button effects (`storage/fx.json`, copied from that machine's `/fx.json`) in the
+  release file and in the theme backup (format 3, as the page's own backup). v2.3.0 to v2.3.3 had no
+  effects, so 7 of the 66 themes pointed their brew button to effects that weren't there (section 8).
+  Theme backup: `delongezzi-themes-v2.3.4.json` (the same 66 themes and the 8 effects). Not flashed to
+  a test board (no spare plugged in).
+- v2.3.3 (tag `v2.3.3`, 2026-11-28): the author's build
   990 = v2.3.2 + three page changes: Settings › Diagnostics gives the error code in words (section 9),
   Settings › Machine shows a "Default = …" line under 12 fields (section 9), and Settings › Calibration ›
   Pump Flow Calibration starts with a "Not recommended." note (it's the original GaggiMate calibration;
@@ -52,7 +58,7 @@ code disagree, the code is right: fix this file.
 | `web/fonts/` | the 10 theme fonts as loose files (v2.2.3 and v2.2.4 put them in the release file's storage). Since v2.3.0 the page carries its own copies (`web/src/assets/fonts`, 14 fonts) and the release doesn't pack these |
 | `scripts/` | `build_webui.sh`, `embed_webui.py`, `auto_firmware_version.py`, `upload_fonts.py`, `analyze_coredump.py`, `flash.sh` (page build + program-only upload), `build_release.sh` (the full release file) |
 | `data/p/` | the 6 starter profiles (the author's machine's, since v2.3.0) |
-| `storage/` | the rest of the release file's storage: the 66 themes (`ct/`), the 13 brew-button videos (`vid/`) and the bean list (`beans.json`, lands at `/beans.json`); their cache tags and the theme backup JSON are made by `build_release.sh` |
+| `storage/` | the rest of the release file's storage: the 66 themes (`ct/`), the 13 brew-button videos (`vid/`), the 8 brew-button effects (`fx.json`, lands at `/fx.json`; since v2.3.4) and the bean list (`beans.json`, lands at `/beans.json`); their cache tags and the theme backup JSON are made by `build_release.sh` |
 | `partitions_16mb.csv` | flash layout |
 
 ## 3. How the parts talk
@@ -104,7 +110,7 @@ sdkconfig can't be changed), Node 20.19+ or 22.12+ (Vite 7), Python 3, bash and 
   partition table (0x8000), boot_app0 (0xe000) and program (0x10000), nothing else.
   Same with esptool: `esptool.py --chip esp32s3 --port <board> write_flash 0x10000 firmware.bin`.
 - **Fresh install, wipes everything:**
-  `esptool.py --chip esp32s3 --port <board> erase_flash && esptool.py --chip esp32s3 --port <board> write_flash 0x0 delongezzi-v2.3.3.bin`.
+  `esptool.py --chip esp32s3 --port <board> erase_flash && esptool.py --chip esp32s3 --port <board> write_flash 0x0 delongezzi-v2.3.4.bin`.
 - Or from Chrome: https://centurius222.github.io/DeLongezzi/flasher/ (erase offered, then
   Wi-Fi over USB with Improv; our changes to the flasher are in section 7).
 
@@ -120,7 +126,7 @@ The release file `delongezzi-vX.Y.Z.bin` (16,711,680 bytes, written at 0x0) hold
 the end of LittleFS. NVS is left blank, so it carries no Wi-Fi details or passwords.
 `bash scripts/build_release.sh` makes it from the repo alone: `pio run`, then these two steps:
 ```sh
-# data/ = storage/ (ct/<theme id>/, vid/<video id>/, beans.json) + p/ (= data/p from the repo),
+# data/ = storage/ (ct/<theme id>/, vid/<video id>/, fx.json, beans.json) + p/ (= data/p from the repo),
 # and a cache tag in every theme and video folder (since v2.3.0 the fonts are in the page itself)
 # (the script reads 0x10000, 0x410000 and 0xBE0000 from partitions_16mb.csv)
 mklittlefs -c data -b 4096 -p 256 -s 0xBE0000 storage_all.bin
@@ -133,8 +139,9 @@ Cache tags: the board sends a folder's `tag` file as the ETag of its pictures, v
 the page puts a video's tag in its link), and a browser keeps its copy until the tag changes. So
 the script makes every tag from the folder's files (`"h-<16 hex>"`): a changed file always gets a
 new tag. Uploads on the board write their own (`"<millis>-<size>"`).
-The script also writes the theme backup `delongezzi-themes-vX.Y.Z.json` from `storage/ct` (the
-format of Settings › Custom Themes › Restore themes, themes in name order, no videos); it goes on
+The script also writes the theme backup `delongezzi-themes-vX.Y.Z.json` from `storage/ct` and
+`storage/fx.json` (format 3 of Settings › Custom Themes › Restore themes: themes in name order and the
+brew-button effects, no videos; the effects since v2.3.4); it goes on
 the release next to the .bin. Up to v2.2.3 it was a second copy in git (`themes/`, now removed);
 the README links the one on a release.
 Defaults (since v2.3.0): NVS stays blank in the release file, so a new board starts with the defaults
@@ -153,7 +160,7 @@ own the plain folders, and stops with a message if one is missing. `storage/` wa
 the v2.2.3 release file. To take a release file's storage out again (to check it, or to start from
 it; leave out its `tag` files, the script makes them), unpack it (works for images mklittlefs made):
 ```sh
-dd if=delongezzi-v2.3.3.bin of=storage.bin bs=4096 skip=$((0x410000/4096)) count=$((0xBE0000/4096))
+dd if=delongezzi-v2.3.4.bin of=storage.bin bs=4096 skip=$((0x410000/4096)) count=$((0xBE0000/4096))
 mklittlefs -u data -b 4096 -p 256 -s 0xBE0000 storage.bin
 ```
 Tested 2026-10-30: a fresh clone at `v2.2.3` built with these steps gives a file with the same
@@ -210,7 +217,12 @@ part and unpack the storage (above).
   `Co-Authored-By: Claude …` line.
 - **Version numbers:** `vX.Y.Z`, the last number for fixes (v2.2.5), the middle one for new
   features (v2.3.0). Only a plain `vX.Y.Z` tag gives the firmware a version (section 6).
-- **New release:** (1) tag `vX.Y.Z` on `main` (annotated: `git tag -a vX.Y.Z -m "DeLongezzi
+- **New release:** (0) compare the machine's storage with `storage/` and `data/p` and copy in what's
+  new or changed: themes and their pictures (`/api/custom-themes`, `/custom/<id>/page.webp` and
+  `thumb.webp`), videos (`/api/videos`, `/vid/<id>/video` and `still`), effects (`/api/effects`, the
+  whole `/fx.json`), the bean list (`/api/beans`), profiles (`req:profiles:list`), a custom splash or
+  logo (`/api/splash`, `/api/logo`; 404 = none) and holiday packs (`/holidays/<id>/theme.css`).
+  v2.3.0 to v2.3.3 went out without the effects because this step didn't exist; (1) tag `vX.Y.Z` on `main` (annotated: `git tag -a vX.Y.Z -m "DeLongezzi
   vX.Y.Z: <what changed>"`), not pushed yet; (2) at the tag on a clean tree,
   run `bash scripts/build_release.sh` (section 6), note its SHA-256; (3) flash the file to a test
   board, not a machine in use (erase first, as the Web Flasher does), and check: it boots as
@@ -261,7 +273,8 @@ part and unpack the storage (above).
 | The demo under `/<repo>/demo/` instead of a site root | every `/assets`, `/api` and page address breaks | its own `<user>.github.io` repo |
 | `/api/settings` and full flash backups contain the Wi-Fi and Home Assistant passwords | leaked credentials | never print, log, commit or publish them |
 | A crash dump needs that build's exact `firmware.elf` | an undecodable dump | keep the `.elf` of every build you flash; PlatformIO's gdb needs libpython2.7 (else use esp-coredump and addr2line) |
-| An unknown page address | blank page (a stray `{' '}` inside `<Router>` in `web/src/index.jsx`), also on the machine | known bug, still in v2.3.3 |
+| Building a release without comparing the machine's storage first | what lives only on the machine is left out without a word: v2.3.0 to v2.3.3 went out without the 8 brew-button effects (`/fx.json`), so 7 themes' brew buttons pointed to nothing | step (0) of New release (section 7) |
+| An unknown page address | blank page (a stray `{' '}` inside `<Router>` in `web/src/index.jsx`), also on the machine | known bug, still in v2.3.4 |
 | A machine flashed with v2.2.2 or older has no theme fonts | a theme set to one of them shows the default font | reflash v2.2.3 or later, or `python3 scripts/upload_fonts.py <machine address>` (v2.3.0 and later have the fonts in the page itself) |
 | Hotspot password `delongezzi` is public, and the web page has no login | anyone nearby, or on the network, can run the machine | change the hotspot password; never forward a port to it |
 
@@ -386,7 +399,7 @@ top-level `pkr pf tf`) appears when there is a current or last process (`k` what
 ## 12. Open items
 - Unknown page addresses give a blank page (section 8).
 - The header comment of `scripts/build_webui.sh` is outdated: LittleFS holds more than `/p` and `/h` now.
-- Known in v2.3.0 and still in v2.3.3, not fixed (the owner's call; found with a spare-board test bench
+- Known in v2.3.0 and still in v2.3.4, not fixed (the owner's call; found with a spare-board test bench
   on 2026-11-27):
   - A download is cut when the browser hasn't acknowledged data for 5 s (`CONFIG_ASYNC_TCP_MAX_ACK_TIME=5000`
     in `platformio.ini`, the same as upstream GaggiMate and the library's default; one lost Wi-Fi packet

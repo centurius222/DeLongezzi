@@ -4,8 +4,8 @@ set -euo pipefail
 # written at 0x0 (like delongezzi-vX.Y.Z.bin on the Releases page). NVS is left blank, so the file
 # carries no Wi-Fi details or passwords. Writing it to a board replaces everything on it.
 #
-# The storage is storage/ (the themes in ct/, the brew-button videos in vid/, the bean list
-# beans.json) plus the starter profiles from data/p; the cache tags are made here. The fonts are in
+# The storage is storage/ (the themes in ct/, the brew-button videos in vid/, the brew-button
+# effects fx.json, the bean list beans.json) plus the starter profiles from data/p; the cache tags are made here. The fonts are in
 # the page itself.
 # Needs PlatformIO (pio); on Windows use WSL. Details: docs/HANDOVER.md section 6.
 #
@@ -133,11 +133,16 @@ echo ">> Merging the release file..."
 
 echo ">> Making the theme backup..."
 # For Settings > Custom Themes > Restore themes (the page's own backup format), made from the
-# storage's themes and attached to the release next to the .bin, instead of a second copy in git.
+# storage's themes and brew-button effects (fx.json; format 3, since v2.3.4) and attached to the
+# release next to the .bin, instead of a second copy in git.
 THEMES="delongezzi-themes-$VERSION.json"
+FX='[]'
+if [ -f "$TMP/data/fx.json" ]; then
+  FX="$("$PY" -c 'import json, sys; print(json.dumps(json.load(open(sys.argv[1], encoding="utf-8"))["effects"], separators=(",", ":")))' "$TMP/data/fx.json")"
+fi
 b64() { base64 | tr -d '\n'; }
 {
-  printf '{"format":"delongezzi-custom-themes","version":2,"themes":['
+  printf '{"format":"delongezzi-custom-themes","version":3,"themes":['
   for d in "$TMP"/data/ct/*/; do
     printf '%s\t%s\n' "$(sed -n 's/^{"name":"\([^"]*\)".*/\1/p' "$d/meta.json")" "$(basename "$d")"
   done | LC_ALL=C sort | {
@@ -148,7 +153,7 @@ b64() { base64 | tr -d '\n'; }
       sep=","
     done
   }
-  printf '],"videos":[]}'
+  printf '],"videos":[],"effects":%s}' "$FX"
 } > "$THEMES"
 
 echo ">> Done: $OUT ($(wc -c < "$OUT") bytes) and $THEMES"

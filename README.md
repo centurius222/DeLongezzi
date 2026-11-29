@@ -92,13 +92,13 @@ Everything this build uses, 28 parts with pictures and shop links (not affiliate
    after flashing only comes through USB. When flashing, pick the port named USB JTAG/serial debug unit; if no port shows up,
    hold BOOT while you plug it in, then let go. If it asks to **Erase device**, either answer works (the file replaces
    everything anyway). Flashing takes a few minutes (16 MB file).
-2. **Or by hand:** download `delongezzi-v2.3.3.bin` from [Releases](https://github.com/centurius222/DeLongezzi/releases/latest)
+2. **Or by hand:** download `delongezzi-v2.3.4.bin` from [Releases](https://github.com/centurius222/DeLongezzi/releases/latest)
    and write it with [esptool](https://github.com/espressif/esptool) (needs Python 3; install it as its
    [installation page](https://docs.espressif.com/projects/esptool/en/latest/esp32s3/installation.html) says, usually
    `pip install esptool`). Open a terminal in the folder with the file and run:
    ```sh
    esptool.py --chip esp32s3 erase_flash
-   esptool.py --chip esp32s3 write_flash 0x0 delongezzi-v2.3.3.bin
+   esptool.py --chip esp32s3 write_flash 0x0 delongezzi-v2.3.4.bin
    ```
    With more than one ESP32 on USB, unplug the others, or add `--port <port>` after `--chip esp32s3` in both lines (the port
    that appears when you plug the board in: `COM5` style on Windows, `/dev/ttyACM0` on Linux, `/dev/cu.usbmodem…` on macOS).
@@ -108,7 +108,7 @@ Everything this build uses, 28 parts with pictures and shop links (not affiliate
    Windows (WSL), copy the file to Windows first (e.g. `cp delongezzi-*.bin /mnt/c/Users/<you>/Downloads/`) and run them
    there: WSL can't see the board's USB port without extra setup.
 
-The file holds the firmware, 66 custom themes, 13 brew-button videos and pictures, 6 profiles and the bean list,
+The file holds the firmware, 66 custom themes, 13 brew-button videos and pictures, 8 brew-button effects, 6 profiles and the bean list,
 with no Wi-Fi details or passwords in it. Writing it replaces everything on the board
 (settings, shots, profiles, themes, videos). The SHA-256 is in the release notes, to check your download; a file you
 build yourself gets a different one (why: see [Build from source](#build-from-source)).
@@ -127,7 +127,7 @@ build yourself gets a different one (why: see [Build from source](#build-from-so
 <h2></h2>
 
 ## Optional extras
-- **Theme backup:** [delongezzi-themes-v2.3.3.json](https://github.com/centurius222/DeLongezzi/releases/download/v2.3.3/delongezzi-themes-v2.3.3.json) holds the same 66 themes. Restore it under
+- **Theme backup:** [delongezzi-themes-v2.3.4.json](https://github.com/centurius222/DeLongezzi/releases/download/v2.3.4/delongezzi-themes-v2.3.4.json) holds the same 66 themes and the 8 brew-button effects. Restore it under
   Settings › Themes › Custom Themes › Restore themes. Videos are not included; if you want
   the videos, reflash the full 16 MB file.
 - **Too many?** Delete the themes and brew-button videos you don't want under Settings › Themes
@@ -136,7 +136,7 @@ build yourself gets a different one (why: see [Build from source](#build-from-so
 <h2></h2>
 
 ## Build from source
-- **Get the source:** `git clone --branch v2.3.3 https://github.com/centurius222/DeLongezzi.git`, then `cd DeLongezzi`;
+- **Get the source:** `git clone --branch v2.3.4 https://github.com/centurius222/DeLongezzi.git`, then `cd DeLongezzi`;
   run every command below in that folder.
 - [PlatformIO](https://platformio.org) Core, with the `pio` command working in your terminal (check with `pio --version`;
   see PlatformIO's [Install Shell Commands](https://docs.platformio.org/en/latest/core/installation/shell-commands.html)):
