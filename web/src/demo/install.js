@@ -5,11 +5,12 @@
 // reload starts over.
 import { DemoMachine } from './machine.js';
 import { CUSTOM_THEMES, VIDEOS, DIAGNOSTICS, WATERLEVEL, SCALES_INFO, BEANS } from './recorded.js';
+import FX from '../../../storage/fx.json'; // the release's brew button effects (v2.3.4)
 
 const machine = new DemoMachine();
 const themes = structuredClone(CUSTOM_THEMES);
 const videos = structuredClone(VIDEOS);
-const effects = { effects: [] }; // #209: BREW effects, kept in this browser only
+const effects = structuredClone(FX); // #209: BREW effects, the release's to start with; changes stay in this browser
 let beans = structuredClone(BEANS); // the release's bean list (v2.3.0)
 const startedAt = Date.now();
 

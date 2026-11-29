@@ -244,7 +244,9 @@ part and unpack the storage (above).
   `/api` requests and uploads; `machine.js` is the machine; `shots.js` runs shots and writes the
   binary shot formats; `recorded.js` is sample data with every personal field replaced. The fake
   machine's status must carry every key the page reads (since v2.3.1 also `hf`, section 10), or that
-  part of the page shows as unknown (the Health light grey).
+  part of the page shows as unknown (the Health light grey). The demo starts with the release's
+  brew-button effects (`storage/fx.json`, imported by `install.js`, since v2.3.4), so its themes' brew
+  buttons show them.
 
 ## 8. Traps and what they cost
 | Trap | Cost if missed | Do this |
