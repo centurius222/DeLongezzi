@@ -27,7 +27,7 @@ DeLongezzi is not made or endorsed by GaggiMate.
   <img src="docs/gaggimate_1.jpg" alt="DeLongezzi on a DeLonghi" width="272">&nbsp; <img src="docs/gaggimate_2.jpg" alt="The theme picker" width="272">&nbsp; <img src="docs/gaggimate_3.jpg" alt="Tiki theme" width="272">
 </p>
 
-**Test drive, no machine needed:** [try it LIVE](https://centurius222.github.io/) in your browser, or [flash a bare N16R8 board](https://centurius222.github.io/DeLongezzi/flasher/) and explore it from your phone, tablet or PC.
+**Test drive, no machine needed:** try it [![LIVE](docs/live.svg)](https://centurius222.github.io/) in your browser, or [flash a bare N16R8 board](https://centurius222.github.io/DeLongezzi/flasher/) and explore it from your phone, tablet or PC.
 [<img src="docs/no-sensors.svg" align="absbottom" alt="With no sensors attached the Health light turns red; everything else works.">](https://centurius222.github.io/DeLongezzi/flasher/)
 
 <br>
