@@ -21,7 +21,8 @@ code disagree, the code is right: fix this file.
   990 = v2.3.2 + three page changes: Settings › Diagnostics gives the error code in words (section 9),
   Settings › Machine shows a "Default = …" line under 12 fields (section 9), and Settings › Calibration ›
   Pump Flow Calibration starts with a "Not recommended." note (it's the original GaggiMate calibration;
-  keep the default values). Theme backup: `delongezzi-themes-v2.3.3.json` (the same 66 themes).
+  keep the default values). Theme backup: `delongezzi-themes-v2.3.3.json` (the same 66 themes). Not
+  flashed to a test board (the owner's call: page changes only, and that machine already ran the same code).
 - v2.3.2 (tag `v2.3.2`, 2026-11-28): v2.3.1 with the built-in Thermal Feedforward Gain (Kf) 0, as on the
   author's machine. Not flashed to a test board (only that default changed).
 - v2.3.1 (tag `v2.3.1`, 2026-11-28): the author's build 989 = v2.3.0 + no warning banner anywhere, a
