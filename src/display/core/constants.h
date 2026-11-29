@@ -30,7 +30,7 @@
 #define SHUTDOWN_TEMP_DEFAULT 160
 #define DEFAULT_TEMPERATURE_OFFSET 0
 #define DEFAULT_PRESSURE_SCALING 16.0f
-#define DEFAULT_PID "58.397,1.027,249.055,1" // v2.3.0 (the owner): the machine's own setting (was ...,0.0)
+#define DEFAULT_PID "58.397,1.027,249.055,0" // v2.3.0 (the owner): the machine's own setting (was ...,0.0)
 #define DEFAULT_PUMP_MODEL_COEFFS "10.205,5.521"
 #define DEFAULT_PUMP_SLIP_COEFFS "0,0,0,0"
 #define DEFAULT_MDNS_NAME "delongezzi"
