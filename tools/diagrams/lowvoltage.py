@@ -409,10 +409,11 @@ wire([(LPX, PY[14]), (770, PY[14]), (770, DM['Z-C']), (DMB[0] + 18, DM['Z-C'])],
 wire([(462, PY[17]), (LPX, PY[17])], CYAN, trim0=0)
 wire([(SSRB[2] - 30, PY[19]), (LPX, PY[19])], HEAT, trim0=40)
 wire([(RPX, PY[17]), (1250, PY[17]), (1250, 1068), (918, 1068), (918, DM['DIM']), (DMB[0] + 18, DM['DIM'])], PURPLE)
-wire([(RPX, PY[5]), (TXB[0] + 18, TA['A1'])], BLUE)
-wire([(RPX, PY[6]), (TXB[0] + 18, TA['A2'])], BLUE)
-wire([(TXB[2] - 18, TB['B1']), (1500, TB['B1']), (1560, AD['SDA']), (ADB[0] + 18, AD['SDA'])], BLUE)
-wire([(TXB[2] - 18, TB['B2']), (1500, TB['B2']), (1560, AD['SCL']), (ADB[0] + 18, AD['SCL'])], BLUE)
+# the TXS0102 channels as the builder wired them (2026-11-29): GPIO41 (SCL) - A1 - B1 - SCL, GPIO42 (SDA) - A2 - B2 - SDA
+wire([(RPX, PY[6]), (1210, PY[6]), (1270, TA['A1']), (TXB[0] + 18, TA['A1'])], BLUE)
+wire([(RPX, PY[5]), (1210, PY[5]), (1270, TA['A2']), (TXB[0] + 18, TA['A2'])], BLUE)
+wire([(TXB[2] - 18, TB['B1']), (ADB[0] + 18, AD['SCL'])], BLUE)
+wire([(TXB[2] - 18, TB['B2']), (ADB[0] + 18, AD['SDA'])], BLUE)
 wire([(sxw, syw), (sxw, 712), (1600, 712), (1600, AD['A0']), (ADB[0] + 18, AD['A0'])], TEAL)
 draw_wires()
 
