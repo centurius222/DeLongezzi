@@ -233,6 +233,7 @@ export class DemoMachine {
       // manual: the flow from the scale (WebUIPlugin)
       pf: this.run || (this.process?.a && this.process.s === 'manual') ? Math.round(this.flow * 100) / 100 : 0,
       err: 0,
+      hf: 0, // the Health light (v2.3.1): nothing wrong on the simulated machine
       ...(this.process ? { process: this.process } : {}),
     };
   }
