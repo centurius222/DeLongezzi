@@ -155,7 +155,11 @@ compiled into the firmware. `src/display/core/Settings.h` and `constants.h` hold
 settings there (marked `v2.3.0 (the owner)`), except Wi-Fi and hotspot details, passwords, the saved
 scale, the tank calibration and counters; the heat-up check stays on and Manual starts at 93 °C.
 Since v2.3.2 the default PID's last value, the Thermal Feedforward Gain (Kf), is 0 (`DEFAULT_PID` in
-`constants.h`; v2.3.0 and v2.3.1 had 1).
+`constants.h`; v2.3.0 and v2.3.1 had 1). Kf above 0 turns on the heater's feedforward: during a shot
+(Manual or profile, never a flush, hot water or steam) the heater adds power as soon as the pump moves
+water, even up to 5 °C over target (#226, `Heater::loopPid`); Kf 0 switches that off. The PID autotune
+overwrites Kf with 1000 ÷ the Heater Wattage field (default 1000 W, so 1), as upstream GaggiMate does
+(`Heater::loopAutotune`, `CalibrationTab.jsx`).
 The tools come with PlatformIO: `mklittlefs` is `~/.platformio/packages/tool-mklittlefs/mklittlefs`
 (PlatformIO installs it only for `pio run -t buildfs`; the script runs that when it's missing),
 `esptool.py` is `python3 ~/.platformio/packages/tool-esptoolpy/esptool.py`, and `boot_app0.bin` is in
