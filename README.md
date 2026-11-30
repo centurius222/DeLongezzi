@@ -10,15 +10,15 @@
 ## Why DeLongezzi <sub><sup><sub>YOUR MACHINE YOUR WAY</sub></sup></sub>
 - **Machine functionality untouched:** brew and steam as usual, or flip one switch for DeLongezzi.
 - **Headless, one board, no screen to wire:** a single ESP32-S3 N16R8; use a phone, a tablet or a PC.
-- **PT1000A (Class A high accuracy) probe** instead of a thermocouple: no more grounding issues.
-- **Manual brew page:** easy to read, simple start/stop, pressure slider you can move mid-shot.
-- 🔥 **HOT** **Themes:** holiday ones or your own, colors and all; hold the top-left corner to switch.
-- **Your own look:** brew button picture or MP4 video, splash screen and logo (or the defaults).
-- **Shots to profiles:** turn manual shots from your history into profiles.
-- **Original GaggiMate pages** (profiles, brewing and the rest) still work as before.
-- **Water-level sensor:** just two copper strips on the side of the tank.
-- **Diagnostics tab** for easy troubleshooting.
-- **Easy install:** Web Flasher, or one .bin file. **Easy to extend:** AI handover included, just ask Claude.
+- **PT1000A probe:** Class A accuracy instead of a thermocouple, and no more grounding headaches.
+- **Manual mode:** big, clear readouts, one-tap start/stop, and pressure you can steer mid-shot.
+- 🔥 **HOT** **Themes:** holiday looks or your own designs; hold the top-left corner to switch.
+- **Make it yours:** your own brew-button picture or MP4 video, splash screen and logo.
+- **Shots to profiles:** pulled a great manual shot? Save it from your history as a profile.
+- **Original GaggiMate pages:** profiles, brewing and the rest, all still there and working as before.
+- **Water level:** just two copper strips on the outside of the tank; no float, no sensor inside.
+- **Diagnostics tab:** see every sensor live and spot a problem at a glance.
+- **Easy install:** WEB FLASHER or one .bin file. **Easy to extend:** AI handover included, just ask Claude.
 - **…and much more:** too many features to list here; try it [![LIVE](docs/live.svg)](https://centurius222.github.io/) and see them all.
 
 Based on [GaggiMate](https://github.com/jniebuhr/gaggimate) by Caffinnova S.r.l.
