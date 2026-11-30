@@ -70,7 +70,8 @@ Everything this build uses, 28 parts with pictures and shop links (not affiliate
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;water coming in doesn't flow straight into the center outlet tube; find more info in the<br>
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[GaggiMate Discord](https://delta2.eu/discord).
 
-**Stuck?** Drop a question in the [Discord](https://delta2.eu/discord), or point your favorite AI coding assistant at this repo.
+> [!TIP]
+> **Stuck?** Drop a question in the [Discord](https://delta2.eu/discord), or point your favorite AI coding assistant at this repo.
 
 
 <h2></h2>
@@ -91,7 +92,8 @@ Everything this build uses, 28 parts with pictures and shop links (not affiliate
 
 **To Edit diagrams:** point [Claude](https://claude.ai) at this repo and ask it to change them for your machine ([tools/diagrams](tools/diagrams/README.md)).
 
-**Stuck?** Drop a question in the [Discord](https://delta2.eu/discord), or point your favorite AI coding assistant at this repo.
+> [!TIP]
+> **Stuck?** Drop a question in the [Discord](https://delta2.eu/discord), or point your favorite AI coding assistant at this repo.
 
 
 
