@@ -61,6 +61,8 @@ Everything this build uses, 28 parts with pictures and shop links (not affiliate
 
 **Step 2. Plumb it:** follow the diagram and the photos above.
 
+**Step 3 (optional), for true low-flow pre-infusion:** these machines have a spring-loaded valve that stays closed until about 4–6 bar, depending on the machine. For real low-flow pre-infusion, that spring has to be modified; find more info in the [GaggiMate Discord](https://delta2.eu/discord).
+
 **Need more help?** Ask in the [GaggiMate Discord](https://delta2.eu/discord) or [Claude AI](https://claude.ai).
 
 
