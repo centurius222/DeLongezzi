@@ -83,6 +83,8 @@ Everything this build uses, 28 parts with pictures and shop links (not affiliate
 
 **Original wiring:** [stock ECP wiring in all four switch positions](https://raw.githubusercontent.com/centurius222/DeLongezzi/main/docs/stock-wiring.png).
 
+Point [Claude](https://claude.ai) to the repo and ask it to edit the drawings for you.
+
 **Need more help?** Ask in the [GaggiMate Discord](https://delta2.eu/discord) or [Claude AI](https://claude.ai).
 
 
