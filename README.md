@@ -8,7 +8,7 @@
 <h2></h2>
 
 ## Why DeLongezzi <sub><sup><sub>YOUR MACHINE YOUR WAY</sub></sup></sub>
-- **Stock functions stay STOCK:** brew and steam knobs work as always; one switch flips to DeLongezzi.
+- **Machine functionality untouched:** brew and steam as usual, or flip one switch for DeLongezzi.
 - **One board, no screen to wire:** a single ESP32-S3 N16R8; use an old phone, a tablet or a smart TV.
 - **PT1000A (Class A high accuracy) probe** instead of a thermocouple: no more grounding issues.
 - **Manual brew page:** easy to read, simple start/stop, pressure slider you can move mid-shot.
