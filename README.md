@@ -16,7 +16,7 @@
 - **Make it yours:** your own brew-button picture or MP4 video, splash screen and logo.
 - **Shots to profiles:** pulled a great manual shot? Save it from your history as a profile.
 - **Original GaggiMate pages:** profiles, brewing and the rest, all still there and working as before.
-- **Water level:** capacitive sensing through the tank wall, two copper strips; no float, nothing inside.
+- **Water level:** based on capacitive sensing through the tank wall, two copper strips; no float.
 - **Diagnostics tab:** see every sensor live and spot a problem at a glance.
 - **Easy install:** WEB FLASHER or one .bin file. **Easy to extend:** AI handover included, just ask Claude.
 - **…and much more:** too many features to list here; try it [![LIVE](docs/live.svg)](https://centurius222.github.io/) and see them all.
