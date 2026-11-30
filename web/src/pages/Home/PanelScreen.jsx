@@ -470,7 +470,7 @@ export function PanelScreen({ theme }) {
         onPress={onBrew}
       />
       {note && <PanelNote spot={b.brew} text={note} />}
-      <LedDisplay spot={d.flow} value={m.currentPuckFlow.toFixed(1)} />
+      <LedDisplay spot={d.flow} value={m.bluetoothConnected ? m.currentPuckFlow.toFixed(1) : '--'} />
       <LedDisplay
         spot={d.weight}
         value={m.bluetoothConnected ? m.currentWeight.toFixed(1) : '--'}

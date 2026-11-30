@@ -113,6 +113,16 @@ class BrewProcess : public Process {
 
     bool isUtility() const { return profile.utility; }
 
+    // The scale's flow for the page (the owner, 2026-11-29), in g/s: live while the shot runs (never below
+    // 0), then the shot's average, as ManualProcess::getFlowRate does.
+    double getFlowRate() const {
+        if (processPhase != ProcessPhase::FINISHED) {
+            return std::max(0.0, volumetricRateCalculator.getRate() * 1000.0);
+        }
+        const unsigned long ms = finished - processStarted;
+        return (ms < 1000 || currentVolume <= 0.0) ? 0.0 : currentVolume * 1000.0 / static_cast<double>(ms);
+    }
+
     double getBrewVolume() const {
         double brewVolume = 0;
         for (const auto &phase : profile.phases) {

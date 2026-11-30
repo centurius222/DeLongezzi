@@ -183,7 +183,8 @@ export function ManualScreen() {
                 as on the manual card. */}
             <Metric
               caption='Flow'
-              value={m.currentPuckFlow.toFixed(1)}
+              value={m.bluetoothConnected ? m.currentPuckFlow.toFixed(1) : '--'}
+              dimmed={!m.bluetoothConnected}
               sub={!m.running && m.elapsed > 0 ? 'g/s avg' : 'g/s'}
             />
             <CupButton

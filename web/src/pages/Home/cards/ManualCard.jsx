@@ -875,7 +875,7 @@ export function ManualCard(props) {
                 it. An unlabelled change of meaning is the same trap the stop-at
                 weight had: a number that looks identical but is not. */}
             <FlankStat
-              value={currentPuckFlow.toFixed(1)}
+              value={bluetoothConnected ? currentPuckFlow.toFixed(1) : '--'}
               unit={!running && elapsed > 0 ? 'g/s avg' : 'g/s'}
               size='text-6xl'
             />

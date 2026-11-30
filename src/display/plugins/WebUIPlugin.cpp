@@ -3572,6 +3572,11 @@ void WebUIPlugin::loop() {
                     pObj["pt"] = brew->getPhaseDuration();
                     pObj["pp"] = ts - brew->currentPhaseStarted;
                 }
+                // Flow from the scale in profile shots too (the owner, 2026-11-29): "pf" above is the pump
+                // model's puck flow, which stays 0 on these machines. Not for a flush.
+                if (!flush && controller->isVolumetricAvailable()) {
+                    statusDoc["pf"] = brew->getFlowRate();
+                }
             } else if (process->getType() == MODE_MANUAL) {
                 // Manual has no phases, so it reports only elapsed time and, if
                 // a weight target is armed, progress toward it.
