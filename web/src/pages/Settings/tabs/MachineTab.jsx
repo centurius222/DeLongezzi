@@ -306,6 +306,7 @@ export function MachineTab({ formData, onChange, setField }) {
             }
             helpText='Set to 0 to disable feedforward control.'
             defaultText='0'
+            noteText='Recommended: 1 · steadier shot temperature'
             noMargin
           >
             <input
