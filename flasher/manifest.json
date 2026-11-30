@@ -1,12 +1,12 @@
 {
   "name": "DeLongezzi",
-  "version": "v2.3.4",
+  "version": "v2.3.5",
   "new_install_prompt_erase": true,
   "new_install_improv_wait_time": 30,
   "builds": [
     {
       "chipFamily": "ESP32-S3",
-      "parts": [{ "path": "delongezzi-v2.3.4.bin", "offset": 0 }]
+      "parts": [{ "path": "delongezzi-v2.3.5.bin", "offset": 0 }]
     }
   ]
 }
