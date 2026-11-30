@@ -36,7 +36,7 @@ DeLongezzi is not made or endorsed by GaggiMate.
 <h2></h2>
 
 ## Requirements
-- **Machine:** best with DeLonghi ECP, EC and Stilosa ([which model?](docs/machines.md)); adaptable to any simple machine.
+- **Machine:** DeLonghi ECP, EC and Stilosa ([which model?](docs/machines.md)); tested on an ECP3220, adapts to others.
 - **Single Board:** ESP32-S3 N16R8 (16 MB flash, 8 MB PSRAM); for another board, ask Claude to adapt the build.
 - **2.4 GHz Wi-Fi:** needs a 2.4 GHz capable router; the ESP32-S3 can't connect to 5 GHz.
 - **A screen:** tablet, phone, PC or smart TV.
