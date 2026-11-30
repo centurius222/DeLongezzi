@@ -480,6 +480,12 @@ nc(LX0 + 30, LY0 + 136); text(LX0 + 48, LY0 + 141, 'not connected', 13, '400', '
 text(LX0 + 20, LY0 + 178, 'Wires that cross without a dot are not joined.', 13, '400', 'start', '#3b4250')
 text(LX0 + 20, LY0 + 200, 'All GND tags join at the supply\'s GND.', 13, '400', 'start', '#3b4250')
 
+# the owner, 2026-11-30: USB alone can't power the build (Wi-Fi acts up); a note under the 5 V supply
+NX0, NY0, NW, NH = 60, 1328, 642, 66
+add(f'<rect x="{NX0}" y="{NY0}" width="{NW}" height="{NH}" rx="10" fill="#fdecec" stroke="{RED}" stroke-width="2.5"/>')
+text(NX0 + 18, NY0 + 26, f'<tspan font-weight="700" fill="{RED}">IMPORTANT:</tspan> The ESP32\u2019s USB port can\u2019t power the whole build.', 15, '400', 'start', '#1f2328')
+text(NX0 + 18, NY0 + 50, 'Keep the 5 V supply plugged in while testing, or Wi-Fi may drop out or act up.', 15, '400', 'start', '#1f2328')
+
 svg = (f'<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{H}" viewBox="0 0 {W} {H}">'
        f'<rect width="{W}" height="{H}" fill="#ffffff"/>' + ''.join(el) + '</svg>')
 open(out, 'w').write(svg)
