@@ -19,6 +19,7 @@
 - **Water-level sensor:** just two copper strips on the side of the tank.
 - **Diagnostics tab** for easy troubleshooting.
 - **Easy install:** Web Flasher, or one .bin file. **Easy to extend:** AI handover included, just ask Claude.
+- **…and much more:** too many features to list here; try it [![LIVE](docs/live.svg)](https://centurius222.github.io/) and see them all.
 
 Based on [GaggiMate](https://github.com/jniebuhr/gaggimate) by Caffinnova S.r.l.
 DeLongezzi is not made or endorsed by GaggiMate.
