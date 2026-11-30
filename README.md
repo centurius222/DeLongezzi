@@ -18,7 +18,8 @@
 - **Original GaggiMate pages:** profiles, brewing and the rest, all still there and working as before.
 - **Water level:** based on capacitive sensing through the tank wall, two copper strips; no float.
 - **Diagnostics tab:** see every sensor live and spot a problem at a glance.
-- **Easy install:** WEB FLASHER or one .bin file. **Easy to extend:** AI handover included, just ask Claude.
+- **Easy install:** WEB FLASHER or one .bin file.
+- **Easy to extend:** Built-in AI handover—just point your coding assistant at the repo.
 - **…and much more:** too many features to list here; try it [![LIVE](docs/live.svg)](https://centurius222.github.io/) and see them all.
 
 Based on [GaggiMate](https://github.com/jniebuhr/gaggimate) by Caffinnova S.r.l.
@@ -37,7 +38,7 @@ DeLongezzi is not made or endorsed by GaggiMate.
 
 ## Requirements
 - **Machine:** DeLonghi ECP, EC and Stilosa ([which model?](docs/machines.md)); tested on an ECP3220, adapts to others.
-- **Single Board:** ESP32-S3 N16R8 (16 MB flash, 8 MB PSRAM); for another board, ask Claude to adapt the build.
+- **Single board target:** ESP32-S3 N16R8 (16 MB flash, 8 MB PSRAM)—or have your coding assistant adapt the build for another board.
 - **2.4 GHz Wi-Fi:** needs a 2.4 GHz capable router; the ESP32-S3 can't connect to 5 GHz.
 - **A screen:** tablet, phone or PC.
 - **Browser:** Chrome (using other browsers might not work).
@@ -88,7 +89,7 @@ Everything this build uses, 28 parts with pictures and shop links (not affiliate
 
 - **MAX31865 tweak (required) for the PT1000A:** swap a resistor, 2 solder bridges, cut a trace ([guide](docs/max31865.md)).
 - **Original wiring:** [stock ECP wiring in all four switch positions](https://raw.githubusercontent.com/centurius222/DeLongezzi/main/docs/stock-wiring.png).
-- **To Edit diagrams:** point [Claude](https://claude.ai) at this repo and ask it to change them for your machine ([tools/diagrams](tools/diagrams/README.md)).
+- **BONUS: Customizing diagrams** — point your coding assistant at [tools/diagrams](tools/diagrams/README.md) in this repo to adapt them for your machine.
 
 > [!TIP]
 > **Stuck?** Drop a question in the [Discord](https://delta2.eu/discord), or point your favorite AI coding assistant at this repo.
