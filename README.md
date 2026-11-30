@@ -9,7 +9,7 @@
 
 ## Why DeLongezzi <sub><sup><sub>YOUR MACHINE YOUR WAY</sub></sup></sub>
 - **Machine functionality untouched:** brew and steam as usual, or flip one switch for DeLongezzi.
-- **One board, no screen to wire:** a single ESP32-S3 N16R8; use an old phone, a tablet or a smart TV.
+- **Headless, one board, no screen to wire:** a single ESP32-S3 N16R8; use a phone, a tablet or a PC.
 - **PT1000A (Class A high accuracy) probe** instead of a thermocouple: no more grounding issues.
 - **Manual brew page:** easy to read, simple start/stop, pressure slider you can move mid-shot.
 - 🔥 **HOT** **Themes:** holiday ones or your own, colors and all; hold the top-left corner to switch.
