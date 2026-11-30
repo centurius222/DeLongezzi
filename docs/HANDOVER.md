@@ -3,7 +3,8 @@
 For whoever picks this project up, person or AI. Checked against the code on 2026-10-30 (release
 v2.2.4); sections 1, 2, 3, 5, 6, 8, 9, 10 and 12 updated for v2.3.0 on 2026-11-27, and sections 1, 5,
 6, 7, 8, 9, 10 and 12 for v2.3.1 and v2.3.2 on 2026-11-28, and sections 1, 5, 6, 8, 9 and 12 for
-v2.3.3 the same day, and sections 1, 2, 5, 6, 7, 8 and 12 for v2.3.4. If this file and the
+v2.3.3 the same day, and sections 1, 2, 5, 6, 7, 8 and 12 for v2.3.4, and sections 1, 5, 6, 8, 9 and 12 for
+v2.3.5 on 2026-11-30. If this file and the
 code disagree, the code is right: fix this file.
 
 ## 1. What it is
@@ -17,7 +18,12 @@ code disagree, the code is right: fix this file.
   `lib/GaggiMateController/src/ControllerConfig.h`). Boiler probe PT1000 through a MAX31865
   (3-wire), pressure through an ADS1115, pump dimmer with zero-cross sensing (PSM), heater SSR,
   water-level touch pin, Bluetooth scales.
-- Released: v2.3.4 (tag `v2.3.4`, 2026-11-28), built with `scripts/build_release.sh`: v2.3.3 + the
+- Released: v2.3.5 (tag `v2.3.5`, 2026-11-30), built with `scripts/build_release.sh`: v2.3.4 + FLOW on
+  the front page fixed (section 9): profile shots showed 0 there; with a scale they now show the scale's
+  flow, and without a scale every FLOW display shows "--". Theme backup: `delongezzi-themes-v2.3.5.json`
+  (the same 66 themes and 8 effects). Not flashed to a test board, and the machine's storage wasn't
+  compared first (the owner's call: it was installed from the v2.3.4 release file the day before).
+- v2.3.4 (tag `v2.3.4`, 2026-11-28): v2.3.3 + the
   author's 8 saved brew-button effects (`storage/fx.json`, copied from that machine's `/fx.json`) in the
   release file and in the theme backup (format 3, as the page's own backup). v2.3.0 to v2.3.3 had no
   effects, so 7 of the 66 themes pointed their brew button to effects that weren't there (section 8).
@@ -110,7 +116,7 @@ sdkconfig can't be changed), Node 20.19+ or 22.12+ (Vite 7), Python 3, bash and 
   partition table (0x8000), boot_app0 (0xe000) and program (0x10000), nothing else.
   Same with esptool: `esptool.py --chip esp32s3 --port <board> write_flash 0x10000 firmware.bin`.
 - **Fresh install, wipes everything:**
-  `esptool.py --chip esp32s3 --port <board> erase_flash && esptool.py --chip esp32s3 --port <board> write_flash 0x0 delongezzi-v2.3.4.bin`.
+  `esptool.py --chip esp32s3 --port <board> erase_flash && esptool.py --chip esp32s3 --port <board> write_flash 0x0 delongezzi-v2.3.5.bin`.
 - Or from Chrome: https://centurius222.github.io/DeLongezzi/flasher/ (erase offered, then
   Wi-Fi over USB with Improv; our changes to the flasher are in section 7).
 
@@ -160,7 +166,7 @@ own the plain folders, and stops with a message if one is missing. `storage/` wa
 the v2.2.3 release file. To take a release file's storage out again (to check it, or to start from
 it; leave out its `tag` files, the script makes them), unpack it (works for images mklittlefs made):
 ```sh
-dd if=delongezzi-v2.3.4.bin of=storage.bin bs=4096 skip=$((0x410000/4096)) count=$((0xBE0000/4096))
+dd if=delongezzi-v2.3.5.bin of=storage.bin bs=4096 skip=$((0x410000/4096)) count=$((0xBE0000/4096))
 mklittlefs -u data -b 4096 -p 256 -s 0xBE0000 storage.bin
 ```
 Tested 2026-10-30: a fresh clone at `v2.2.3` built with these steps gives a file with the same
@@ -276,7 +282,7 @@ part and unpack the storage (above).
 | `/api/settings` and full flash backups contain the Wi-Fi and Home Assistant passwords | leaked credentials | never print, log, commit or publish them |
 | A crash dump needs that build's exact `firmware.elf` | an undecodable dump | keep the `.elf` of every build you flash; PlatformIO's gdb needs libpython2.7 (else use esp-coredump and addr2line) |
 | Building a release without comparing the machine's storage first | what lives only on the machine is left out without a word: v2.3.0 to v2.3.3 went out without the 8 brew-button effects (`/fx.json`), so 7 themes' brew buttons pointed to nothing | step (0) of New release (section 7) |
-| An unknown page address | blank page (a stray `{' '}` inside `<Router>` in `web/src/index.jsx`), also on the machine | known bug, still in v2.3.4 |
+| An unknown page address | blank page (a stray `{' '}` inside `<Router>` in `web/src/index.jsx`), also on the machine | known bug, still in v2.3.5 |
 | A machine flashed with v2.2.2 or older has no theme fonts | a theme set to one of them shows the default font | reflash v2.2.3 or later, or `python3 scripts/upload_fonts.py <machine address>` (v2.3.0 and later have the fonts in the page itself) |
 | Hotspot password `delongezzi` is public, and the web page has no login | anyone nearby, or on the network, can run the machine | change the hotspot password; never forward a port to it |
 
@@ -345,6 +351,13 @@ part and unpack the storage (above).
   `MachineTab.jsx`, drawn by `web/src/components/SettingsFormField.jsx`), not read from the firmware:
   when a default in `Settings.h` or `constants.h` changes, change its line too. Steam Pump Assist shows
   0.4 ml/s with a pressure sensor and 4 % without (the same stored 4; the field divides by 10).
+- **FLOW on the front page** (since v2.3.5): the three FLOW displays (`PanelScreen.jsx`, `ManualScreen.jsx`,
+  `ManualCard.jsx`) show the status' `pf`. The pump model's puck flow (`PressureController::getCoffeeFlowRate`)
+  stays 0 in profile shots on these machines (bench, 2026-11-29: 0.00 for a whole 9 bar shot while the pump
+  moved 4.4 ml/s; why it never starts isn't proven), so with a scale (`isVolumetricAvailable()`)
+  `WebUIPlugin.cpp` sends `BrewProcess::getFlowRate()` in profile shots (not flushes): the scale's live g/s,
+  never below 0, then the shot's average, as Manual mode does. Without a scale (`bc` false) the page shows
+  "--", like WEIGHT. Saved shots still store the puck flow.
 - **Formats:** `PROTOCOL_VERSION` 3 (`lib/NanoPbComm/src/Protocol.h`); `SHOT_LOG_VERSION` 5 and
   `SHOT_INDEX_VERSION` 1, layouts byte-exact. Modes: 0 standby, 1 brew, 2 steam, 3 water,
   4 grind, 5 manual.
@@ -401,7 +414,7 @@ top-level `pkr pf tf`) appears when there is a current or last process (`k` what
 ## 12. Open items
 - Unknown page addresses give a blank page (section 8).
 - The header comment of `scripts/build_webui.sh` is outdated: LittleFS holds more than `/p` and `/h` now.
-- Known in v2.3.0 and still in v2.3.4, not fixed (the owner's call; found with a spare-board test bench
+- Known in v2.3.0 and still in v2.3.5, not fixed (the owner's call; found with a spare-board test bench
   on 2026-11-27):
   - A download is cut when the browser hasn't acknowledged data for 5 s (`CONFIG_ASYNC_TCP_MAX_ACK_TIME=5000`
     in `platformio.ini`, the same as upstream GaggiMate and the library's default; one lost Wi-Fi packet
