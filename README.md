@@ -86,12 +86,9 @@ Everything this build uses, 28 parts with pictures and shop links (not affiliate
 **Step 2. After the switch is wired you can keep brewing:** stock mode works as normal, so add the electronics at<br>
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;your own pace.
 
-**MAX31865 tweak (required):** for the PT1000A, swap one resistor, add two solder bridges and cut one trace:<br>
-&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[MAX31865 guide](docs/max31865.md).
-
-**Original wiring:** [stock ECP wiring in all four switch positions](https://raw.githubusercontent.com/centurius222/DeLongezzi/main/docs/stock-wiring.png).
-
-**To Edit diagrams:** point [Claude](https://claude.ai) at this repo and ask it to change them for your machine ([tools/diagrams](tools/diagrams/README.md)).
+- **MAX31865 tweak (required):** for the PT1000A, swap one resistor, add two solder bridges and cut one trace: [MAX31865 guide](docs/max31865.md).
+- **Original wiring:** [stock ECP wiring in all four switch positions](https://raw.githubusercontent.com/centurius222/DeLongezzi/main/docs/stock-wiring.png).
+- **To Edit diagrams:** point [Claude](https://claude.ai) at this repo and ask it to change them for your machine ([tools/diagrams](tools/diagrams/README.md)).
 
 > [!TIP]
 > **Stuck?** Drop a question in the [Discord](https://delta2.eu/discord), or point your favorite AI coding assistant at this repo.
