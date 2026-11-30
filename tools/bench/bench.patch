@@ -1,0 +1,760 @@
+diff -ruN '--exclude=.pio' '--exclude=node_modules' '--exclude=dist' '--exclude=webassets' '--exclude=version.h' -x '*.bin' -x '*.json' Delongezzi989/lib/ESPAsyncWebServer/src/WebRequest.cpp Delongezzi989-benchtest/lib/ESPAsyncWebServer/src/WebRequest.cpp
+--- Delongezzi989/lib/ESPAsyncWebServer/src/WebRequest.cpp	2026-10-22 16:11:49.347190550 -0700
++++ Delongezzi989-benchtest/lib/ESPAsyncWebServer/src/WebRequest.cpp	2026-11-28 15:04:55.032494578 -0800
+@@ -298,6 +298,21 @@
+ 
+ void AsyncWebServerRequest::_onDisconnect() {
+   // os_printf("d\n");
++#ifdef DLZ_BENCH
++  // TEST BENCH ONLY (PLAN_988_BENCH.md): a response that ended before its last byte, or that waited 2 s or
++  // more for the device's acknowledgement, with the TCP state of the longest wait (bench log ring)
++  {
++    const bool cut = _response != nullptr && !_response->_finished();
++    const bool noAnswer = _response == nullptr;
++    if (cut || noAnswer || _dlzStallMs >= 2000) {
++      log_w("REQ %s %s after %lu ms: timeout=%d err=%d longest-ack-wait=%lu ms resends=%u rto=%lu ms wnd=%u cwnd=%u "
++            "zero-window=%u ip=.%u",
++            cut ? "CUT" : noAnswer ? "NO-ANSWER" : "slow-ack", _url.c_str(), (unsigned long)(millis() - _dlzT0), (int)_dlzTimeout, (int)_dlzErr,
++            (unsigned long)_dlzStallMs, (unsigned)_dlzRexmit, (unsigned long)_dlzRtoMs, (unsigned)_dlzWnd,
++            (unsigned)_dlzCwnd, (unsigned)_dlzZeroWnd, (unsigned)_dlzIp);
++    }
++  }
++#endif
+   if (_onDisconnectfn) {
+     _onDisconnectfn();
+   }
+diff -ruN '--exclude=.pio' '--exclude=node_modules' '--exclude=dist' '--exclude=webassets' '--exclude=version.h' -x '*.bin' -x '*.json' Delongezzi989/lib/GaggiMateController/src/GaggiMateController.cpp Delongezzi989-benchtest/lib/GaggiMateController/src/GaggiMateController.cpp
+--- Delongezzi989/lib/GaggiMateController/src/GaggiMateController.cpp	2026-11-28 12:21:00.040219122 -0800
++++ Delongezzi989-benchtest/lib/GaggiMateController/src/GaggiMateController.cpp	2026-11-28 15:04:55.032663418 -0800
+@@ -4,6 +4,9 @@
+ #include <ExtensionIOXL9555.hpp>
+ #include <peripherals/DimmedPump.h>
+ #include <peripherals/SimplePump.h>
++#ifdef DLZ_BENCH
++#include <peripherals/BenchModel.h>
++#endif
+ 
+ #include <cmath>
+ #include <utility>
+@@ -101,7 +104,12 @@
+     if (_config.capabilites.pressure) {
+         this->adc->setup();
+         pressureSensor->setup();
+-        _comms.onPressureScale([this](float scale) { this->pressureSensor->setScale(scale); });
++        _comms.onPressureScale([this](float scale) {
++            this->pressureSensor->setScale(scale);
++#ifdef DLZ_BENCH
++            bench::setPressureScale(scale); // TEST BENCH ONLY: the model's numbers use the same scale
++#endif
++        });
+     }
+     // Set up thermal feedforward for main heater if pressure/dimming capability exists
+     if (heater && _config.capabilites.dimming && _config.capabilites.pressure) {
+@@ -266,6 +274,10 @@
+         auto dimmedPump = static_cast<DimmedPump *>(pump);
+         dimmedPump->tare();
+     });
++#ifdef DLZ_BENCH
++    // TEST BENCH ONLY (PLAN_988_BENCH.md): the boiler/pressure/mains models on the spare board
++    bench::start(pump->getPumpPowerPtr(), _config.heaterPin, &g_psmZeroCrossCount);
++#endif
+     ESP_LOGI(LOG_TAG, "Initialization done");
+ }
+ 
+diff -ruN '--exclude=.pio' '--exclude=node_modules' '--exclude=dist' '--exclude=webassets' '--exclude=version.h' -x '*.bin' -x '*.json' Delongezzi989/lib/GaggiMateController/src/peripherals/ADSAdc.cpp Delongezzi989-benchtest/lib/GaggiMateController/src/peripherals/ADSAdc.cpp
+--- Delongezzi989/lib/GaggiMateController/src/peripherals/ADSAdc.cpp	2026-07-13 06:56:36.000000000 -0700
++++ Delongezzi989-benchtest/lib/GaggiMateController/src/peripherals/ADSAdc.cpp	2026-11-28 15:04:55.032801289 -0800
+@@ -1,5 +1,8 @@
+ #include "ADSAdc.h"
+ #include "Wire.h"
++#ifdef DLZ_BENCH
++#include "BenchModel.h"
++#endif
+ 
+ ADSAdc::ADSAdc(uint8_t sda_pin, uint8_t scl_pin, uint8_t numChannels)
+     : _sda_pin(sda_pin), _scl_pin(scl_pin), _numChannels(numChannels), taskHandle(nullptr) {}
+@@ -20,6 +23,17 @@
+ }
+ 
+ void ADSAdc::loop() {
++#ifdef DLZ_BENCH
++    // TEST BENCH ONLY: no chip on the spare board, the numbers come from the pressure model
++    {
++        const int reading = bench::pressureCounts();
++        _value[0] = reading;
++        if (_callback) {
++            _callback(0, reading);
++        }
++        return;
++    }
++#endif
+     if (ads->isConnected() && ads->isReady()) {
+         int reading = ads->getValue();
+         _value[_currentChannel] = reading;
+diff -ruN '--exclude=.pio' '--exclude=node_modules' '--exclude=dist' '--exclude=webassets' '--exclude=version.h' -x '*.bin' -x '*.json' Delongezzi989/lib/GaggiMateController/src/peripherals/ADSAdc.h Delongezzi989-benchtest/lib/GaggiMateController/src/peripherals/ADSAdc.h
+--- Delongezzi989/lib/GaggiMateController/src/peripherals/ADSAdc.h	2026-08-31 05:42:59.000000000 -0700
++++ Delongezzi989-benchtest/lib/GaggiMateController/src/peripherals/ADSAdc.h	2026-11-28 15:04:55.032900838 -0800
+@@ -17,7 +17,11 @@
+     void setup();
+     void loop();
+     int getValue(uint8_t channel = 0) const { return _value[channel]; };
++#ifdef DLZ_BENCH
++    bool isConnected() const { return true; } // TEST BENCH ONLY: the pressure model stands in for the chip
++#else
+     bool isConnected() const { return ads != nullptr && ads->isConnected(); } // diagnostics: I2C ack
++#endif
+     float getLastVoltage(uint8_t channel = 0) const { return _value[channel] * ADC_STEP; }; // diagnostics
+     void setScale(float pressure_scale);
+     void registerCallback(ads_callback_t callback);
+diff -ruN '--exclude=.pio' '--exclude=node_modules' '--exclude=dist' '--exclude=webassets' '--exclude=version.h' -x '*.bin' -x '*.json' Delongezzi989/lib/GaggiMateController/src/peripherals/BenchModel.cpp Delongezzi989-benchtest/lib/GaggiMateController/src/peripherals/BenchModel.cpp
+--- Delongezzi989/lib/GaggiMateController/src/peripherals/BenchModel.cpp	1969-12-31 16:00:00.000000000 -0800
++++ Delongezzi989-benchtest/lib/GaggiMateController/src/peripherals/BenchModel.cpp	2026-11-28 15:29:08.279144014 -0800
+@@ -0,0 +1,346 @@
++// TEST BENCH ONLY (-DDLZ_BENCH): see BenchModel.h.
++#ifdef DLZ_BENCH
++#include "BenchModel.h"
++#include <Arduino.h>
++#include <DlzLog.h>
++#include <WiFi.h>
++#include <algorithm>
++#include <cmath>
++#include <cstring>
++#include <esp_heap_caps.h>
++#include <esp_wifi.h>
++#include <esp_log.h>
++#include <esp_rom_sys.h>
++extern "C" bool spi_flash_cache_enabled(void); // esp_private/cache_utils.h (not on the include path)
++#include <esp_attr.h>
++#include <cstdarg>
++#include <freertos/FreeRTOS.h>
++#include <freertos/task.h>
++#include <soc/gpio_reg.h>
++#include <soc/soc.h>
++
++namespace bench {
++namespace {
++// inputs from the firmware
++const float *pumpPowerPtr = nullptr;
++uint8_t heaterGpio = 14;
++volatile long *zeroCrossPtr = nullptr;
++
++// knobs
++volatile float room = 21.0f;
++volatile float puck = 4.0f;      // bar per ml/s: 9 bar -> 2.25 ml/s
++volatile float tank = 80.0f;
++volatile bool fault = false;
++volatile float pressureScale = 16.0f;
++
++// model state
++volatile float boiler = 21.0f;  // C, the metal/water
++volatile float sensor = 21.0f;  // C, what the probe sees (lags)
++volatile float pressure = 0.0f; // bar
++volatile float pumpFlow = 0.0f; // ml/s out of the pump
++volatile float puckFlow = 0.0f; // ml/s through the puck (into the cup)
++volatile float cup = 0.0f;      // g in the cup
++volatile bool heaterOn = false;
++
++// Wi-Fi drop
++volatile uint32_t dropStartAt = 0; // millis when the drop starts (0 = none pending)
++volatile uint32_t dropUntil = 0;   // millis when it ends (0 = no drop running)
++volatile uint32_t dropSeconds = 0;
++wifi_config_t savedSta;
++bool eventHooked = false;
++
++// held memory
++constexpr int MAX_INT_BLOCKS = 512; // 1 KB each
++constexpr int MAX_PS_BLOCKS = 128;  // 64 KB each
++// the lists themselves live in PSRAM, made on first use, so the bench takes no internal RAM the
++// machine doesn't
++void **intBlocks = nullptr;
++void **psBlocks = nullptr;
++int intCount = 0;
++int psCount = 0;
++
++// ECP3220-ish behaviour (tuned 2026-11-27): 21 -> 86 C in about a minute, holds with ~30 % duty, and a
++// 2.4 ml/s shot sags ~10 C over 30 s even at full heater power (the owner's machine sags ~12 C).
++constexpr float HEATER_W = 700.0f;  // what reaches the water (not the 1100 W label)
++constexpr float HEAT_CAP = 450.0f;  // J per C
++constexpr float LOSS_W_PER_C = 3.0f;
++constexpr float INLET_C = 22.0f;
++constexpr float SENSOR_LAG_S = 2.0f;
++constexpr float PUMP_MAX_FLOW = 7.0f; // ml/s at 0 bar, 0 at 15 bar (vibration pump)
++constexpr float PUMP_MAX_BAR = 15.0f;
++constexpr float OPV_BAR = 12.0f;
++constexpr float COMPLIANCE = 1.5f; // ml per bar
++constexpr float ADC_STEP = 6.144f / 32767.0f;
++
++void stepModel(float dt) {
++    heaterOn = heaterGpio < 32 ? ((REG_READ(GPIO_OUT_REG) >> heaterGpio) & 1) != 0
++                               : ((REG_READ(GPIO_OUT1_REG) >> (heaterGpio - 32)) & 1) != 0;
++    const float power = pumpPowerPtr != nullptr ? std::clamp(*pumpPowerPtr, 0.0f, 100.0f) / 100.0f : 0.0f;
++
++    // water
++    float p = pressure;
++    const float pf = power * PUMP_MAX_FLOW * std::max(0.0f, 1.0f - p / PUMP_MAX_BAR);
++    const float qf = p / std::max(0.05f, (float)puck);
++    const float opv = p > OPV_BAR ? (p - OPV_BAR) * 5.0f : 0.0f;
++    p += (pf - qf - opv) / COMPLIANCE * dt;
++    p = std::clamp(p, 0.0f, PUMP_MAX_BAR);
++    pressure = p;
++    pumpFlow = pf;
++    puckFlow = p / std::max(0.05f, (float)puck);
++    cup = cup + puckFlow * dt; // ~1 ml = 1 g
++
++    // heat
++    float t = boiler;
++    const float in = heaterOn ? HEATER_W : 0.0f;
++    const float loss = LOSS_W_PER_C * (t - room);
++    const float water = puckFlow * 4.18f * std::max(0.0f, t - INLET_C);
++    t += (in - loss - water) / HEAT_CAP * dt;
++    boiler = t;
++    sensor = sensor + (t - sensor) * std::min(1.0f, dt / SENSOR_LAG_S);
++}
++
++void onStaConnected(WiFiEvent_t, WiFiEventInfo_t) {
++    // a reconnect during a drop (the firmware's own watchdog re-joins with the saved details):
++    // the "router" is still gone
++    if (dropUntil != 0 && (int32_t)(millis() - dropUntil) < 0)
++        esp_wifi_disconnect();
++}
++
++void wifiLoop() {
++    const uint32_t now = millis();
++    if (dropStartAt != 0 && (int32_t)(now - dropStartAt) >= 0) {
++        dropStartAt = 0;
++        if (!eventHooked) {
++            WiFi.onEvent(onStaConnected, ARDUINO_EVENT_WIFI_STA_CONNECTED);
++            eventHooked = true;
++        }
++        esp_wifi_set_storage(WIFI_STORAGE_RAM); // never write the fake network name to flash
++        esp_wifi_get_config(WIFI_IF_STA, &savedSta);
++        wifi_config_t gone = savedSta;
++        strncpy(reinterpret_cast<char *>(gone.sta.ssid), "dlz-bench-nowhere", sizeof(gone.sta.ssid));
++        gone.sta.bssid_set = false;
++        dropUntil = now + dropSeconds * 1000u;
++        esp_wifi_disconnect();
++        esp_wifi_set_config(WIFI_IF_STA, &gone);
++        dlzlog("BENCH wifi drop %u s", (unsigned)dropSeconds);
++    }
++    if (dropUntil != 0 && (int32_t)(now - dropUntil) >= 0) {
++        dropUntil = 0;
++        esp_wifi_set_config(WIFI_IF_STA, &savedSta);
++        esp_wifi_connect();
++        dlzlog("BENCH wifi drop over");
++    }
++}
++
++[[noreturn]] void task(void *) {
++    uint32_t last = millis();
++    float ticks = 0.0f;
++    TickType_t wake = xTaskGetTickCount();
++    while (true) {
++        const uint32_t now = millis();
++        float dt = (now - last) / 1000.0f;
++        last = now;
++        if (dt > 0.2f)
++            dt = 0.2f;
++        // small steps keep the pressure equation steady
++        for (int i = 0; i < 4; i++)
++            stepModel(dt / 4.0f);
++        if (zeroCrossPtr != nullptr) {
++            ticks += dt * 100.0f; // 50 Hz mains: 100 zero crosses a second
++            const long whole = static_cast<long>(ticks);
++            *zeroCrossPtr += whole;
++            ticks -= whole;
++        }
++        wifiLoop();
++        vTaskDelayUntil(&wake, pdMS_TO_TICKS(20));
++    }
++}
++} // namespace
++
++void start(const float *pumpPower, uint8_t heaterPin, volatile long *zeroCross) {
++    pumpPowerPtr = pumpPower;
++    heaterGpio = heaterPin;
++    zeroCrossPtr = zeroCross;
++    boiler = room;
++    sensor = room;
++    xTaskCreatePinnedToCore(task, "BenchModel", 3072, nullptr, 1, nullptr, 1);
++}
++
++float sensorTemp() { return fault ? 0.0f : sensor; }
++
++int pressureCounts() {
++    // PressureSensor: bar = (counts - 0.5 V floor) * scale / 4 V range
++    const float floorCounts = 0.5f / ADC_STEP;
++    const float range = 4.0f / ADC_STEP;
++    return static_cast<int>(lroundf(floorCounts + pressure * range / pressureScale));
++}
++
++void setPressureScale(float scale) {
++    if (std::isfinite(scale) && scale >= 1.0f && scale <= 50.0f)
++        pressureScale = scale;
++}
++
++float tankPercent() { return tank; }
++void setPuck(float v) { puck = std::clamp(v, 0.05f, 100.0f); }
++void setTank(float v) { tank = std::clamp(v, 0.0f, 100.0f); }
++void setRoom(float v) { room = std::clamp(v, -10.0f, 60.0f); }
++// the owner, 2026-11-28: a button that puts the boiler over the shutdown temperature; the model then cools it as usual
++// the probe too: it follows the boiler with a lag, and the boiler cooled before the probe got there
++void setBoiler(float v) { boiler = sensor = std::clamp(v, 0.0f, 200.0f); }
++void setSensorFault(bool on) { fault = on; }
++void setCup(float g) { cup = g; }
++
++void wifiDrop(uint32_t seconds) {
++    if (seconds == 0 || seconds > 3600 || dropUntil != 0)
++        return;
++    dropSeconds = seconds;
++    dropStartAt = millis() + 500; // the answer to the request goes out first
++}
++
++uint32_t eatRam(uint32_t kb, bool internal) {
++    if (intBlocks == nullptr) {
++        intBlocks = static_cast<void **>(heap_caps_calloc(MAX_INT_BLOCKS, sizeof(void *), MALLOC_CAP_SPIRAM));
++        psBlocks = static_cast<void **>(heap_caps_calloc(MAX_PS_BLOCKS, sizeof(void *), MALLOC_CAP_SPIRAM));
++        if (intBlocks == nullptr || psBlocks == nullptr)
++            return 0;
++    }
++    if (kb == 0) {
++        for (int i = 0; i < intCount; i++)
++            heap_caps_free(intBlocks[i]);
++        for (int i = 0; i < psCount; i++)
++            heap_caps_free(psBlocks[i]);
++        intCount = 0;
++        psCount = 0;
++        return 0;
++    }
++    if (internal) {
++        for (uint32_t i = 0; i < kb && intCount < MAX_INT_BLOCKS; i++) {
++            void *p = heap_caps_malloc(1024, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
++            if (p == nullptr)
++                break;
++            memset(p, 0xA5, 1024);
++            intBlocks[intCount++] = p;
++        }
++    } else {
++        for (uint32_t i = 0; i < (kb + 63) / 64 && psCount < MAX_PS_BLOCKS; i++) {
++            void *p = heap_caps_malloc(65536, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
++            if (p == nullptr)
++                break;
++            psBlocks[psCount++] = p;
++        }
++    }
++    return intCount + psCount * 64u;
++}
++
++size_t stateJson(char *buf, size_t len) {
++    const uint32_t now = millis();
++    const int dropLeft = dropUntil != 0 ? (int)((int32_t)(dropUntil - now) / 1000) : 0;
++    return snprintf(buf, len,
++                    "{\"boiler\":%.2f,\"sensor\":%.2f,\"fault\":%s,\"heater\":%d,\"pressure\":%.2f,\"pumpPower\":%.1f,"
++                    "\"pumpFlow\":%.2f,\"puckFlow\":%.2f,\"cup\":%.1f,\"puck\":%.2f,\"tank\":%.0f,\"room\":%.1f,"
++                    "\"pressureScale\":%.1f,\"wifiDropLeft\":%d,\"heldIntKb\":%d,\"heldPsramKb\":%d,"
++                    "\"freeInt\":%u,\"minFreeInt\":%u,\"largestInt\":%u,\"freePsram\":%u,\"uptime\":%lu}",
++                    (float)boiler, (float)sensor, fault ? "true" : "false", heaterOn ? 1 : 0, (float)pressure,
++                    pumpPowerPtr ? *pumpPowerPtr : 0.0f, (float)pumpFlow, (float)puckFlow, (float)cup, (float)puck,
++                    (float)tank, (float)room, (float)pressureScale, dropLeft, intCount, psCount * 64,
++                    (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
++                    (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL),
++                    (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
++                    (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM), (unsigned long)(now / 1000));
++}
++// ---- log capture -------------------------------------------------------------------------------
++namespace {
++constexpr size_t LOG_SIZE = 32768; // power of two
++char *logRing = nullptr;           // PSRAM
++volatile uint32_t logHead = 0;     // total bytes ever written
++
++void IRAM_ATTR logPutc(char c) {
++    // ets_printf (Arduino's log lines) comes here; PSRAM can't be touched while the cache is off
++    if (logRing == nullptr || !spi_flash_cache_enabled())
++        return;
++    const uint32_t i = __atomic_fetch_add(&logHead, 1, __ATOMIC_RELAXED);
++    logRing[i & (LOG_SIZE - 1)] = c;
++}
++
++int logVprintf(const char *fmt, va_list ap) {
++    // ESP-IDF's own log lines (Wi-Fi, storage, ...)
++    char b[200];
++    int n = vsnprintf(b, sizeof(b), fmt, ap);
++    if (n < 0)
++        return n;
++    if (n > (int)sizeof(b) - 1)
++        n = sizeof(b) - 1;
++    if (logRing != nullptr) {
++        const uint32_t i = __atomic_fetch_add(&logHead, (uint32_t)n, __ATOMIC_RELAXED);
++        for (int k = 0; k < n; k++)
++            logRing[(i + k) & (LOG_SIZE - 1)] = b[k];
++    }
++    return n;
++}
++} // namespace
++
++void logStart() {
++    logRing = static_cast<char *>(heap_caps_malloc(LOG_SIZE, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
++    esp_rom_install_channel_putc(1, logPutc);
++    esp_log_set_vprintf(logVprintf);
++    esp_log_level_set("*", ESP_LOG_WARN);
++}
++
++size_t logCopy(char *out, size_t max) {
++    if (logRing == nullptr || max == 0)
++        return 0;
++    const uint32_t head = logHead;
++    uint32_t n = head < LOG_SIZE ? head : LOG_SIZE;
++    if (n > max)
++        n = max;
++    const uint32_t start = head - n;
++    for (uint32_t k = 0; k < n; k++)
++        out[k] = logRing[(start + k) & (LOG_SIZE - 1)];
++    return n;
++}
++
++void logClear() { logHead = 0; }
++
++// ---- snapshot ----------------------------------------------------------------------------------
++namespace {
++// This framework has no safe "list every task" call at run time (uxTaskGetSystemState is not built in,
++// the snapshot calls are for the crash handler only), so known names are looked up one by one
++// (xTaskGetHandle, safe). Names are cut to 15 characters like FreeRTOS stores them.
++const char *const TASK_NAMES[] = {
++    "loopTask", "async_tcp", "Controller::loopLogic", "GaggiMateController", "GaggiMateServer", "GmDispatch",
++    "Heater::loop", "Max31865Thermocouple::monitor", "ADSAdc::loop", "DimmedPump::loop", "DigitalInput::loop",
++    "Settings::loop", "ShotHistoryPlugin::loop", "WebBackground", "BLEScaleTask", "nimble_host", "btController",
++    "arduino_events", "BenchModel", "wifi", "tiT", "sys_evt", "esp_timer", "ipc0", "ipc1", "IDLE0", "IDLE1",
++    "Tmr Svc"};
++} // namespace
++
++size_t snapJson(char *buf, size_t len, int wsClients) {
++    const int wifiRssi = WiFi.isConnected() ? WiFi.RSSI() : 0;
++    size_t w = snprintf(buf, len,
++                        "{\"uptime\":%lu,\"freeInt\":%u,\"minFreeInt\":%u,\"largestInt\":%u,\"freePsram\":%u,"
++                        "\"minFreePsram\":%u,\"largestPsram\":%u,\"rssi\":%d,\"wsClients\":%d,\"tasks\":%u,\"stacks\":{",
++                        (unsigned long)(millis() / 1000), (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
++                        (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL),
++                        (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
++                        (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
++                        (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_SPIRAM),
++                        (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM), wifiRssi, wsClients,
++                        (unsigned)uxTaskGetNumberOfTasks());
++    bool first = true;
++    for (const char *full : TASK_NAMES) {
++        char name[configMAX_TASK_NAME_LEN];
++        strncpy(name, full, sizeof(name) - 1);
++        name[sizeof(name) - 1] = 0;
++        TaskHandle_t h = xTaskGetHandle(name);
++        if (h == nullptr || w >= len)
++            continue;
++        // bytes never used on that task's stack since it started (ESP32: the stack unit is a byte)
++        w += snprintf(buf + w, len - w, "%s\"%s\":%u", first ? "" : ",", name, (unsigned)uxTaskGetStackHighWaterMark(h));
++        first = false;
++    }
++    if (w < len)
++        w += snprintf(buf + w, len - w, "}}");
++    return w < len ? w : len - 1;
++}
++} // namespace bench
++#endif
+diff -ruN '--exclude=.pio' '--exclude=node_modules' '--exclude=dist' '--exclude=webassets' '--exclude=version.h' -x '*.bin' -x '*.json' Delongezzi989/lib/GaggiMateController/src/peripherals/BenchModel.h Delongezzi989-benchtest/lib/GaggiMateController/src/peripherals/BenchModel.h
+--- Delongezzi989/lib/GaggiMateController/src/peripherals/BenchModel.h	1969-12-31 16:00:00.000000000 -0800
++++ Delongezzi989-benchtest/lib/GaggiMateController/src/peripherals/BenchModel.h	2026-11-28 15:26:34.324784562 -0800
+@@ -0,0 +1,47 @@
++// TEST BENCH ONLY (-DDLZ_BENCH, PLAN_988_BENCH.md, owner 2026-11-27). Lives only in the
++// Delongezzi988-bench folder, never in the real firmware folders.
++//
++// The spare ESP32-S3 has nothing connected: no boiler sensor, no pressure chip, no mains. This file
++// fakes them with small models, so the real firmware (heater PID, pump pressure/flow control,
++// safety checks, web server, Wi-Fi) runs on a real chip:
++// - boiler: warms from the real heater pin, cools to the room and while water flows;
++// - pressure: from the real pump power and a pretend puck, capped like an OPV;
++// - mains: pretend zero crosses (100/s), so the heat-up check runs;
++// - water tank: a fixed level.
++// Standalone header (no controller includes) so the web plugin can use it too.
++#pragma once
++#include <stddef.h>
++#include <stdint.h>
++
++#ifdef DLZ_BENCH
++namespace bench {
++// Start the model task. pumpPower: the pump's 0-100 % power; heaterPin: read from the GPIO output
++// latch; zeroCross: the pump driver's zero-cross counter (gets the pretend mains ticks).
++void start(const float *pumpPower, uint8_t heaterPin, volatile long *zeroCross);
++
++float sensorTemp();                // what the boiler sensor reads, C (0 = sensor fault)
++int pressureCounts();              // ADS1115 counts for the model pressure
++void setPressureScale(float scale); // Settings pressure scale (bar at 4.5 V)
++float tankPercent();               // water tank, %
++
++void setPuck(float barPerMlS);   // puck resistance, bar per ml/s
++void setTank(float percent);
++void setRoom(float c);
++void setBoiler(float c);         // the boiler's temperature right now (the owner's "emulate overheat" button)
++void setSensorFault(bool on);
++void setCup(float grams);        // reset the cup (the PC test scale reads it)
++void wifiDrop(uint32_t seconds); // the board drops off Wi-Fi for this long (starts 0.5 s later)
++// Hold this much memory (internal RAM or PSRAM) until called again with 0. Returns KB now held.
++uint32_t eatRam(uint32_t kb, bool internal);
++
++size_t stateJson(char *buf, size_t len); // everything above, for /api/bench/state
++
++// Warnings and errors (firmware + libraries) into a 32 KB PSRAM ring instead of USB (USB logging is off
++// on the machine; an undrained USB port once blocked tasks). Called right after the log level is set.
++void logStart();
++size_t logCopy(char *out, size_t max); // oldest first
++void logClear();
++// Memory, every task's stack headroom and CPU share since the last call, Wi-Fi signal, page connections.
++size_t snapJson(char *buf, size_t len, int wsClients);
++} // namespace bench
++#endif
+diff -ruN '--exclude=.pio' '--exclude=node_modules' '--exclude=dist' '--exclude=webassets' '--exclude=version.h' -x '*.bin' -x '*.json' Delongezzi989/lib/GaggiMateController/src/peripherals/Max31865Thermocouple.cpp Delongezzi989-benchtest/lib/GaggiMateController/src/peripherals/Max31865Thermocouple.cpp
+--- Delongezzi989/lib/GaggiMateController/src/peripherals/Max31865Thermocouple.cpp	2026-11-27 17:52:52.847008709 -0800
++++ Delongezzi989-benchtest/lib/GaggiMateController/src/peripherals/Max31865Thermocouple.cpp	2026-11-28 15:04:55.033195076 -0800
+@@ -2,6 +2,9 @@
+ #include <Arduino.h>
+ #include <SPI.h>
+ #include <freertos/FreeRTOS.h>
++#ifdef DLZ_BENCH
++#include "BenchModel.h"
++#endif
+ 
+ Max31865Thermocouple::Max31865Thermocouple(const int csPin, const int mosiPin, const int misoPin, const int sckPin,
+                                            const temperature_callback_t &callback,
+@@ -36,6 +39,14 @@
+     }
+ 
+     float temp = 0.0f;
++#ifdef DLZ_BENCH
++    // TEST BENCH ONLY: no chip on the spare board, the reading comes from the boiler model
++    temp = bench::sensorTemp();
++    lastRtd = temp > 0.0f ? static_cast<uint16_t>(temp * 100.0f) : 0;
++    lastFault = 0;
++    if (temp <= 0.0f)
++        ESP_LOGE(LOG_TAG, "Failed to read RTD (bench sensor fault)");
++#else
+     uint16_t rtd = max31865->readRTD();
+     lastRtd = rtd;
+ 
+@@ -53,6 +64,7 @@
+             temp = max31865->temperature(MAX31865_RTD_NOMINAL, MAX31865_REF_RESISTOR);
+         }
+     }
++#endif
+ 
+     if (temp <= 0.0f) {
+         ESP_LOGE(LOG_TAG, "Temperature reported below 0°C: %.2f\n", temp);
+diff -ruN '--exclude=.pio' '--exclude=node_modules' '--exclude=dist' '--exclude=webassets' '--exclude=version.h' -x '*.bin' -x '*.json' Delongezzi989/platformio.ini Delongezzi989-benchtest/platformio.ini
+--- Delongezzi989/platformio.ini	2026-10-23 01:50:55.557106878 -0700
++++ Delongezzi989-benchtest/platformio.ini	2026-11-28 15:26:34.326164538 -0800
+@@ -154,6 +154,21 @@
+     ${env:display-headless-8m.lib_deps}
+     GaggiMateController
+ 
++; TEST BENCH ONLY (PLAN_988_BENCH.md, owner 2026-11-27): the spare ESP32-S3 with nothing connected.
++; The normal build + DLZ_BENCH: boiler/pressure/mains/tank models instead of the missing parts,
++; network name delongezzi-bench, only the PC test scale. Exists only in the Delongezzi988-bench folder.
++[env:delongezzi-bench]
++extends = env:delongezzi-single
++; warnings and errors compiled back in (CORE_DEBUG_LEVEL 2): they go to a PSRAM ring (/api/bench/log),
++; never to USB (main.cpp, BenchModel logStart). The Bluetooth library stays at 0: it prints straight to USB.
++build_unflags =
++    ${env:delongezzi-single.build_unflags}
++    -DCORE_DEBUG_LEVEL=0
++build_flags =
++    ${env:delongezzi-single.build_flags}
++    -DDLZ_BENCH
++    -DCORE_DEBUG_LEVEL=2
++
+ [env:controller]
+ board = Gaggimate-Controller
+ build_src_filter = -<*> +<controller/> +<version.h>
+diff -ruN '--exclude=.pio' '--exclude=node_modules' '--exclude=dist' '--exclude=webassets' '--exclude=version.h' -x '*.bin' -x '*.json' Delongezzi989/src/display/core/Controller.cpp Delongezzi989-benchtest/src/display/core/Controller.cpp
+--- Delongezzi989/src/display/core/Controller.cpp	2026-11-27 17:52:52.847832240 -0800
++++ Delongezzi989-benchtest/src/display/core/Controller.cpp	2026-11-28 15:04:55.030995203 -0800
+@@ -510,7 +510,11 @@
+     const bool noWifi = settings.getWifiSsid().isEmpty();
+ 
+     if (!forceAp && !noWifi) {
++#ifdef DLZ_BENCH
++        WiFi.setHostname("delongezzi-bench"); // TEST BENCH ONLY: never the machine's name
++#else
+         WiFi.setHostname(settings.getMdnsName().c_str());
++#endif
+         WiFi.mode(WIFI_STA);
+ #ifdef DELONGEZZI_NO_BLE
+         // 2026-10-10: no BLE - the NimBLE host never starts, so modem sleep can be off. This
+diff -ruN '--exclude=.pio' '--exclude=node_modules' '--exclude=dist' '--exclude=webassets' '--exclude=version.h' -x '*.bin' -x '*.json' Delongezzi989/src/display/main.cpp Delongezzi989-benchtest/src/display/main.cpp
+--- Delongezzi989/src/display/main.cpp	2026-11-27 17:52:52.848832260 -0800
++++ Delongezzi989-benchtest/src/display/main.cpp	2026-11-28 15:04:55.031282207 -0800
+@@ -24,6 +24,9 @@
+ // ============================================================================
+ 
+ #include <GaggiMateController.h>
++#ifdef DLZ_BENCH
++#include <peripherals/BenchModel.h>
++#endif
+ #include <freertos/FreeRTOS.h>
+ #include <freertos/task.h>
+ 
+@@ -149,6 +152,10 @@
+     // 2026-10-22 (build 967): no USB logging at all (user); faults are in /api/log and Diagnostics.
+     // Serial itself stays open for Improv Wi-Fi setup over USB.
+     esp_log_level_set("*", ESP_LOG_NONE);
++#ifdef DLZ_BENCH
++    // TEST BENCH ONLY: warnings and errors into a PSRAM ring (/api/bench/log), never to USB
++    bench::logStart();
++#endif
+     // 2026-10-12: task watchdog 5 s -> 15 s. Decoded cores: LittleFS flash
+     // bookkeeping can hold core 0 past 5 s (churned filesystem), tripping
+     // task_wdt_isr -> abort -> restart loop. 15 s covers the worst measured
+diff -ruN '--exclude=.pio' '--exclude=node_modules' '--exclude=dist' '--exclude=webassets' '--exclude=version.h' -x '*.bin' -x '*.json' Delongezzi989/src/display/plugins/BLEScalePlugin.cpp Delongezzi989-benchtest/src/display/plugins/BLEScalePlugin.cpp
+--- Delongezzi989/src/display/plugins/BLEScalePlugin.cpp	2026-11-27 17:52:52.849832281 -0800
++++ Delongezzi989-benchtest/src/display/plugins/BLEScalePlugin.cpp	2026-11-28 15:04:55.031429958 -0800
+@@ -471,6 +471,15 @@
+         ESP_LOGE("BLEScalePlugin", "Cannot connect with empty UUID");
+         return;
+     }
++#ifdef DLZ_BENCH
++#ifndef DLZ_BENCH_SCALE // the Bluetooth address of the PC that runs tools/bench/fakescale.py
++#define DLZ_BENCH_SCALE "00:00:00:00:00:00"
++#endif
++    // TEST BENCH ONLY: only the PC test scale (this PC's Bluetooth), never the owner's Dot
++    if (uuid != DLZ_BENCH_SCALE) {
++        return;
++    }
++#endif
+     if (controller == nullptr) {
+         ESP_LOGE("BLEScalePlugin", "Controller is null, cannot save scale setting");
+         return;
+diff -ruN '--exclude=.pio' '--exclude=node_modules' '--exclude=dist' '--exclude=webassets' '--exclude=version.h' -x '*.bin' -x '*.json' Delongezzi989/src/display/plugins/mDNSPlugin.cpp Delongezzi989-benchtest/src/display/plugins/mDNSPlugin.cpp
+--- Delongezzi989/src/display/plugins/mDNSPlugin.cpp	2026-07-13 06:56:36.000000000 -0700
++++ Delongezzi989-benchtest/src/display/plugins/mDNSPlugin.cpp	2026-11-28 15:04:55.031571817 -0800
+@@ -30,7 +30,11 @@
+         responderRunning = false;
+     }
+ 
++#ifdef DLZ_BENCH
++    const String hostname = "delongezzi-bench"; // TEST BENCH ONLY: never the machine's name
++#else
+     const String hostname = controller->getSettings().getMdnsName();
++#endif
+     if (!MDNS.begin(hostname.c_str())) {
+         ESP_LOGE(LOG_TAG, "Error setting up mDNS responder");
+         return;
+diff -ruN '--exclude=.pio' '--exclude=node_modules' '--exclude=dist' '--exclude=webassets' '--exclude=version.h' -x '*.bin' -x '*.json' Delongezzi989/src/display/plugins/WaterLevelPlugin.cpp Delongezzi989-benchtest/src/display/plugins/WaterLevelPlugin.cpp
+--- Delongezzi989/src/display/plugins/WaterLevelPlugin.cpp	2026-08-31 07:15:44.000000000 -0700
++++ Delongezzi989-benchtest/src/display/plugins/WaterLevelPlugin.cpp	2026-11-28 15:04:55.031672738 -0800
+@@ -1,5 +1,8 @@
+ #include "WaterLevelPlugin.h"
+ #include <Arduino.h>
++#ifdef DLZ_BENCH
++#include <peripherals/BenchModel.h>
++#endif
+ 
+ WaterLevelPlugin *gWaterLevel = nullptr;
+ 
+@@ -20,7 +23,13 @@
+     if (now - lastSample < SAMPLE_MS) return;
+     lastSample = now;
+ 
++#ifdef DLZ_BENCH
++    // TEST BENCH ONLY: nothing on the touch pin, the tank level comes from the bench knob
++    const int e = settings->getWaterLevelEmpty(), f = settings->getWaterLevelFull();
++    uint32_t raw = (e != 0 && f != 0 && e != f) ? (uint32_t)(e + (f - e) * bench::tankPercent() / 100.0f) : 100000u;
++#else
+     uint32_t raw = touchRead(TOUCH_PIN);
++#endif
+     if (!emaInit) { ema = (float)raw; emaInit = true; }
+     ema += EMA_ALPHA * ((float)raw - ema);
+ 
+diff -ruN '--exclude=.pio' '--exclude=node_modules' '--exclude=dist' '--exclude=webassets' '--exclude=version.h' -x '*.bin' -x '*.json' Delongezzi989/src/display/plugins/WebUIPlugin.cpp Delongezzi989-benchtest/src/display/plugins/WebUIPlugin.cpp
+--- Delongezzi989/src/display/plugins/WebUIPlugin.cpp	2026-11-28 13:42:42.207250878 -0800
++++ Delongezzi989-benchtest/src/display/plugins/WebUIPlugin.cpp	2026-11-28 15:26:34.325943689 -0800
+@@ -17,6 +17,9 @@
+ #include <SD_MMC.h>
+ #include <algorithm>
+ #include <display/plugins/WaterLevelPlugin.h>
++#ifdef DLZ_BENCH
++#include <peripherals/BenchModel.h>
++#endif
+ #ifdef GAGGIMATE_MERGED
+ // Diagnostics: merged-only fields for /api/diagnostics are filled by
+ // fillMergedDiagnostics() (defined at the BOTTOM of this file - it must come
+@@ -3803,6 +3806,77 @@
+     // images instead, to be written at 0x0 over USB (esptool or its web page).
+     // Full: the whole chip, an exact clone (settings incl. Wi-Fi password,
+     // storage, firmware); refused while a shot runs so the copy is consistent.
++#ifdef DLZ_BENCH
++    // TEST BENCH ONLY (PLAN_988_BENCH.md): look at the bench models and turn their knobs.
++    // /api/bench/set?puck=4&tank=80&room=21&fault=0|1&cup=0&wifidrop=<s>&eatkb=<kb>[&psram=1] (eatkb=0 frees)
++    server.on("/api/bench/state", HTTP_GET, [](AsyncWebServerRequest *request) {
++        char buf[700];
++        bench::stateJson(buf, sizeof(buf));
++        request->send(200, "application/json", buf);
++    });
++    // warnings and errors since start (?clear=1 empties it)
++    server.on("/api/bench/log", HTTP_GET, [](AsyncWebServerRequest *request) {
++        if (request->hasArg("clear")) {
++            bench::logClear();
++            request->send(200, "text/plain", "cleared\n");
++            return;
++        }
++        constexpr size_t MAX = 32768;
++        char *raw = static_cast<char *>(heap_caps_malloc(MAX, MALLOC_CAP_SPIRAM));
++        if (raw == nullptr) {
++            request->send(503, "text/plain", "no memory\n");
++            return;
++        }
++        std::shared_ptr<char> copy(raw, heap_caps_free);
++        const size_t len = bench::logCopy(raw, MAX);
++        request->send(request->beginResponse("text/plain", len, [copy, len](uint8_t *buf, size_t maxLen, size_t index) -> size_t {
++            if (index >= len)
++                return 0;
++            const size_t n = std::min(maxLen, len - index);
++            memcpy(buf, copy.get() + index, n);
++            return n;
++        }));
++    });
++    // memory, tasks (stack headroom, CPU share since the last call), Wi-Fi signal, page connections
++    server.on("/api/bench/snap", HTTP_GET, [this](AsyncWebServerRequest *request) {
++        constexpr size_t MAX = 6144;
++        char *raw = static_cast<char *>(heap_caps_malloc(MAX, MALLOC_CAP_SPIRAM));
++        if (raw == nullptr) {
++            request->send(503, "text/plain", "no memory\n");
++            return;
++        }
++        std::shared_ptr<char> copy(raw, heap_caps_free);
++        const size_t len = bench::snapJson(raw, MAX, (int)ws.count());
++        request->send(request->beginResponse("application/json", len, [copy, len](uint8_t *buf, size_t maxLen, size_t index) -> size_t {
++            if (index >= len)
++                return 0;
++            const size_t n = std::min(maxLen, len - index);
++            memcpy(buf, copy.get() + index, n);
++            return n;
++        }));
++    });
++    server.on("/api/bench/set", HTTP_GET, [](AsyncWebServerRequest *request) {
++        if (request->hasArg("puck"))
++            bench::setPuck(request->arg("puck").toFloat());
++        if (request->hasArg("tank"))
++            bench::setTank(request->arg("tank").toFloat());
++        if (request->hasArg("room"))
++            bench::setRoom(request->arg("room").toFloat());
++        if (request->hasArg("boiler"))
++            bench::setBoiler(request->arg("boiler").toFloat());
++        if (request->hasArg("fault"))
++            bench::setSensorFault(request->arg("fault") == "1");
++        if (request->hasArg("cup"))
++            bench::setCup(request->arg("cup").toFloat());
++        if (request->hasArg("wifidrop"))
++            bench::wifiDrop(request->arg("wifidrop").toInt());
++        if (request->hasArg("eatkb"))
++            bench::eatRam(request->arg("eatkb").toInt(), request->arg("psram") != "1");
++        char buf[700];
++        bench::stateJson(buf, sizeof(buf));
++        request->send(200, "application/json", buf);
++    });
++#endif
+     server.on("/api/backup/full", HTTP_GET, [this](AsyncWebServerRequest *request) {
+         if (controller->isActive()) {
+             request->send(409, "text/plain", "Not while a shot is running");

@@ -404,6 +404,8 @@ top-level `pkr pf tf`) appears when there is a current or last process (`k` what
 | `/connecttest.txt` (Windows 11 workaround), `/success.txt` (Firefox) | redirect to `http://logout.net` / `200` |
 
 ## 11. Debugging
+- **Test tools** (the bench build, the fake scale, the test scripts and the release checks): see
+  `tools/bench/README.md`.
 - The USB console is silent on purpose (Improv uses it). Use `/api/log` (and `?prev=1..3`) and
   Settings › Diagnostics.
 - A boot line shows the reset reason, `prevRun` and the stored coredump size; `firmware built
