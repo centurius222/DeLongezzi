@@ -51,9 +51,19 @@ export function InputGroupField({
         </label>
       </div>
       {helpText && <div className='mt-1 text-xs opacity-70'>{helpText}</div>}
-      {defaultText != null && <div className='mt-1 text-xs opacity-70'>Default = {defaultText}</div>}
-      {/* noteText (the owner, 2026-11-30): a recommendation, green capitals under the field */}
-      {noteText && <div className='mt-1 text-xs font-semibold text-green-500 uppercase'>{noteText}</div>}
+      {/* noteText (the owner, 2026-11-30): a recommendation in green capitals, on the Default row */}
+      {defaultText != null && (
+        <div className='mt-1 text-xs'>
+          <span className='opacity-70'>
+            Default = {defaultText}
+            {noteText && ' · '}
+          </span>
+          {noteText && <span className='font-semibold text-green-500 uppercase'>{noteText}</span>}
+        </div>
+      )}
+      {noteText && defaultText == null && (
+        <div className='mt-1 text-xs font-semibold text-green-500 uppercase'>{noteText}</div>
+      )}
     </div>
   );
 }
