@@ -19,7 +19,7 @@
 - **Water level:** based on capacitive sensing through the tank wall, two copper strips; no float.
 - **Diagnostics tab:** see every sensor live and spot a problem at a glance.
 - **Easy install:** WEB FLASHER or one .bin file.
-- **Easy to extend:** Built-in AI handover—just point your coding assistant at the repo.
+- **Easy to extend:** Built-in [AI handover](docs/HANDOVER.md)—just point your coding assistant at the repo.
 - **…and much more:** too many features to list here; try it [![LIVE](docs/live.svg)](https://centurius222.github.io/) and see them all.
 
 Based on [GaggiMate](https://github.com/jniebuhr/gaggimate) by Caffinnova S.r.l.
