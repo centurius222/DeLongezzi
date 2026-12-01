@@ -485,3 +485,28 @@ top-level `pkr pf tf`) appears when there is a current or last process (`k` what
   - The PID box takes any text: non-numbers read as 0 and the heater stays off without an error.
   - A browser that never collapsed the menu opens every page with it open, also on phones (no stored value
     means "open").
+
+## 13. Parts: how the code drives each one and how to change it
+In progress (2026-11-30): the board and the temperature probe are written; the pressure sensor, pump and
+dimmer, heater and SSR, mains sensing, water level and scale are still to write, each from its code.
+- **Board and pins:** one ESP32-S3 N16R8 with GaggiMate's "Pro Lego Build" pin table, `GM_PRO_LEGO` in
+  `lib/GaggiMateController/src/ControllerConfig.h`: heater SSR 14, pump dimmer 21 and its zero-cross input 9,
+  MAX31865 SCK 6 / CS 8 / MISO 4 / MOSI 5, pressure I2C (ADS1115 through the TXS0102) SCL 41 / SDA 42. The
+  valve (10) and alt (47) relays, the brew and steam button inputs (38, 48) and the 4-pin port (44, 43) are
+  upstream's: `GaggiMateController::setup()` creates them whether or not anything is wired. To move a pin,
+  change it in that table and rebuild; `outputsOff()` drives the heater and pump pins off first at boot, so
+  add any new output there. The same table's `capabilites`: `dimming` (a dimmer pump, `DimmedPump`; false
+  means an on/off `SimplePump`) and `pressure` (ADS1115 and `PressureSensor`); the heater feedforward needs both.
+- **Temperature probe:** `Max31865Thermocouple` (`lib/GaggiMateController/src/peripherals/`), always created
+  in `GaggiMateController::setup()`. Fixed in the code, no setting: PT1000 (`MAX31865_RTD_NOMINAL` 1000), the
+  4.3 kΩ reference resistor (`MAX31865_REF_RESISTOR` 4300) in `Max31865Thermocouple.h`, and 3-wire
+  (`begin(MAX31865_3WIRE)` in the `.cpp`). It gets the shutdown temperature from Settings (`setMaxSafeTemp`,
+  #228), its error callback is `thermalRunawayShutdown()` (error 4, section 9), and Diagnostics shows its RTD
+  value and fault (`getLastRtd`, `getLastFault`). A PT100 probe: `MAX31865_RTD_NOMINAL` 100 and the board's
+  reference resistor (430 Ω on PT100 boards); 2- or 4-wire: the `begin()` argument. A MAX31855 (K-type
+  thermocouple): upstream's `Max31855Thermocouple` is in the repo, unused, on the same three pins (CS, MISO,
+  SCK). To use it, create it instead (`GaggiMateController.cpp`; the member is typed `Max31865Thermocouple *`
+  in `GaggiMateController.h`), give it the Settings shutdown temperature (it only has the fixed
+  `MAX_SAFE_TEMP`, 170 °C), adapt Diagnostics (RTD and fault are MAX31865-only), then bench-test the safety
+  stops (probe unplugged, overheat) before it goes on a machine. An NTC driver (`NtcThermistor`) is there
+  too, also unused.
