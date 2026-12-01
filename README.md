@@ -164,19 +164,21 @@ build yourself gets a different one (why: see [Build from source](#build-from-so
   (themes, videos, the bean list, your own profiles and shots) with only the 6 starter profiles. On a blank board, flash
   the release file once first; `pio run -t upload` then updates the program on top.
 - **The full 16 MB file:** `bash scripts/build_release.sh` (on Windows use WSL) builds it the same way as the release: the program
-  plus the storage (themes, videos and the bean list in `storage/`, profiles in `data/p`); the fonts are in the page itself.
+  plus the storage (themes, videos, brew-button effects and the bean list in `storage/`, profiles in `data/p`); the fonts are in the page itself.
 - **Your file vs. the release:** built at the release's tag, the first 4,259,840 bytes (bootloader, partition table,
   program) match the release byte for byte; the storage after them holds the same files, but mklittlefs stores a few
   folder times from the moment of your build, so the whole file's SHA-256 differs. Check: `cmp -n 4259840 <yours> <release>`.
 - The web page is committed ready-built in `src/display/webassets/`. After changing `web/`, run
   `scripts/build_webui.sh` (bash, Node 20.19+ or 22.12+ with npm, gzip and python3; on Windows use WSL); the next `pio run` builds the new page in (the page's
-  checksum is written into `web_ui_blob.S`).
+  checksum is written into `web_ui_blob.S`). Commit the rebuilt page with your `web/` change: `scripts/build_release.sh`
+  stops if `web/` was committed after the page.
 - Libraries are pinned to exact versions. NimBLE-Arduino 1.4.3 is kept in `lib/NimBLE-Arduino` with
   3 memory settings changed (listed at the top of its `nimconfig.h`), and Improv WiFi Library 0.0.4 in
   `lib/ImprovWiFi` with 2 fixes (it dropped the command that came right after a successful one,
   and a packet over 128 bytes overran its buffer). Also kept and changed in `lib/`: ESPAsyncWebServer 3.9.1
   (thread-safe WebSocket client list, whole-frame sends, file buffers in fast memory, no doubled reply pieces on a busy network),
-  esp-arduino-ble-scales (a lock against a crash, updated Dot and Bookoo drivers) and `lib/WiFi` (a private copy of Arduino's Wi-Fi
+  esp-arduino-ble-scales v1.0.2 (a lock against a crash; the Dot and Bookoo drivers are the library's v1.0.7 ones,
+  the version GaggiMate uses, unchanged) and `lib/WiFi` (a private copy of Arduino's Wi-Fi
   library with changed buffer settings). Each change is commented where it is.
 - The firmware version comes from the git tag: a build at tag `vX.Y.Z` shows that version, any
   other build shows none. A source zip has no git, so for a release build clone the tag:
