@@ -51,6 +51,9 @@ DeLongezzi is not made or endorsed by GaggiMate.
 
 Everything this build uses, 28 parts with pictures and shop links (not affiliate links): **[parts list](docs/BOM.md)**.
 
+> [!TIP]
+> **Different parts?** Another probe, pressure sensor or board: point your coding assistant at this repo and ask it to adapt the firmware and wiring diagrams for your parts.
+
 
 <h2></h2>
 
