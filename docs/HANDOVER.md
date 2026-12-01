@@ -18,6 +18,10 @@ code disagree, the code is right: fix this file.
   `lib/GaggiMateController/src/ControllerConfig.h`). Boiler probe PT1000 through a MAX31865
   (3-wire), pressure through an ADS1115, pump dimmer with zero-cross sensing (PSM), heater SSR,
   water-level touch pin, Bluetooth scales.
+- **On main, not released yet** (for v2.3.6): the weight-stop fix below; the green "RECOMMENDED: 1 · STEADIER
+  SHOT TEMPERATURE" on the Kf field's Default row; "DELONGHI ECP, EC, STILOSA: 6.5, 1.1" on the Pump Flow
+  Coefficients' Default row, with the Pump Flow Calibration's "Not recommended" note removed (section 9). The
+  built-in defaults are unchanged (Kf 0, pump 10.205, 5.521).
 - Released: v2.3.5 (tag `v2.3.5`, 2026-11-30), built with `scripts/build_release.sh`: v2.3.4 + FLOW on
   the front page fixed (section 9): profile shots showed 0 there; with a scale they now show the scale's
   flow, and without a scale every FLOW display shows "--". Theme backup: `delongezzi-themes-v2.3.5.json`
@@ -355,6 +359,24 @@ part and unpack the storage (above).
   `MachineTab.jsx`, drawn by `web/src/components/SettingsFormField.jsx`), not read from the firmware:
   when a default in `Settings.h` or `constants.h` changes, change its line too. Steam Pump Assist shows
   0.4 ml/s with a pressure sensor and 4 % without (the same stored 4; the field divides by 10).
+  A field can add a recommendation in green capitals on the same row (`noteText`, since v2.3.6):
+  "Default = 0 · RECOMMENDED: 1 · STEADIER SHOT TEMPERATURE" on Kf, the pump values below on Pump Flow
+  Coefficients. Kept to one row on purpose: on a phone it may wrap.
+- **Weight stop counts from the shot's own tare** (`BrewProcess::updateVolume`, `ManualProcess::updateVolume`):
+  the first reading of a shot is its zero, and a jump to about 0 (within 1.5 g) by more than 2 g in the first
+  3 s re-zeroes, because that is the machine's start tare landing late (it's an unacknowledged Bluetooth
+  write). Up to v2.3.5 only a drop to 0 counted, so a scale below zero at the start (the cup emptied after
+  its last tare) counted the tare's jump up to 0 as coffee and stopped early by that much: on the machine,
+  2026-11-30, the old code stopped a 20 g shot after 0.3 s counting 18.6 g; fixed, it ended at 21.3 g, and
+  Manual's STOP AT at 20.3 g. Upstream GaggiMate has no zero point at all (`currentVolume = volume`), so it
+  never had this, but a late tare there counts the old cup as coffee instead. A tare by hand right before
+  the shot avoids both.
+- **The scale and Standby:** the machine's Bluetooth is off in Standby, so the scale only connects in another
+  mode; after a restart (which starts in Standby) it reconnects once the machine leaves Standby.
+- **A scale lost mid-shot** (tested 2026-11-30 by rebooting the WeighMyBru with its `/api/reboot`): the shot
+  stopped 2 s after the Bluetooth link dropped (`SCALE_LOST_MS`), showed the reason "scale", and the scale
+  reconnected by itself right after. While the scale sat frozen but still connected (3 s before its link
+  dropped) the pump went on: a frozen reading is only caught by the 15 s no-rise check.
 - **Pump Flow Coefficients for DeLonghi ECP, EC and Stilosa: 6.5, 1.1** (since v2.3.6, in green on the field's
   Default row; the built-in default stays upstream's 10.205, 5.521). Measured 2026-11-30 on an ECP3220 only:
   free flow with the portafilter out, 2.88 g/s at 6.35 bar (the brew valve's opening pressure; the stock pump
