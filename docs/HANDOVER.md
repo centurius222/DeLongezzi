@@ -1,7 +1,7 @@
 # DeLongezzi: handover
 
-For whoever picks this project up, person or AI. Last checked against the code: 2026-11-30 (main after
-v2.3.5). If this file and the code disagree, the code is right: fix this file, and move this date when you
+For whoever picks this project up, person or AI. Last checked against the code: 2026-11-30
+(v2.3.6). If this file and the code disagree, the code is right: fix this file, and move this date when you
 check it all again.
 
 Entry files: most coding assistants (Copilot, Codex, Cursor and others) read `AGENTS.md` in the repo
@@ -30,11 +30,14 @@ root, a short start that points here; `CLAUDE.md` (Claude Code) and `GEMINI.md` 
   `lib/GaggiMateController/src/ControllerConfig.h`). Boiler probe PT1000 through a MAX31865
   (3-wire), pressure through an ADS1115, pump dimmer with zero-cross sensing (PSM), heater SSR,
   water-level touch pin, Bluetooth scales.
-- **On main, not released yet** (for v2.3.6): the weight-stop fix below; the green "RECOMMENDED: 1 · STEADIER
-  SHOT TEMPERATURE" on the Kf field's Default row; "DELONGHI ECP, EC, STILOSA: 6.5, 1.1" on the Pump Flow
-  Coefficients' Default row, with the Pump Flow Calibration's "Not recommended" note removed (section 9). The
-  built-in defaults are unchanged (Kf 0, pump 10.205, 5.521).
-- Released: v2.3.5 (tag `v2.3.5`, 2026-11-30), built with `scripts/build_release.sh`: v2.3.4 + FLOW on
+- Released: v2.3.6 (tag `v2.3.6`, 2026-11-30), built with `scripts/build_release.sh`: v2.3.5 + the weight-stop
+  fix (a scale below zero at the start no longer ends a shot early; section 9) and two green recommendations
+  in Settings › Machine: Kf 1, and Pump Flow Coefficients 6.5, 1.1 for DeLonghi ECP, EC and Stilosa (the Pump
+  Flow Calibration's "Not recommended" note removed). The built-in defaults are unchanged (Kf 0, pump 10.205,
+  5.521). Theme backup: `delongezzi-themes-v2.3.6.json` (the same 66 themes and 8 effects). The machine's
+  storage was compared first (no differences; the owner's 70 Grams profile and own settings left out on
+  purpose); not flashed to a test board (the owner's call).
+- v2.3.5 (tag `v2.3.5`, 2026-11-30): v2.3.4 + FLOW on
   the front page fixed (section 9): profile shots showed 0 there; with a scale they now show the scale's
   flow, and without a scale every FLOW display shows "--". Theme backup: `delongezzi-themes-v2.3.5.json`
   (the same 66 themes and 8 effects). Not flashed to a test board, and the machine's storage wasn't
@@ -142,7 +145,7 @@ sdkconfig can't be changed), Node 20.19+ or 22.12+ (Vite 7), Python 3, bash and 
   partition table (0x8000), boot_app0 (0xe000) and program (0x10000), nothing else.
   Same with esptool: `esptool.py --chip esp32s3 --port <board> write_flash 0x10000 firmware.bin`.
 - **Fresh install, wipes everything:**
-  `esptool.py --chip esp32s3 --port <board> erase_flash && esptool.py --chip esp32s3 --port <board> write_flash 0x0 delongezzi-v2.3.5.bin`.
+  `esptool.py --chip esp32s3 --port <board> erase_flash && esptool.py --chip esp32s3 --port <board> write_flash 0x0 delongezzi-v2.3.6.bin`.
 - Or from Chrome: https://centurius222.github.io/DeLongezzi/flasher/ (erase offered, then
   Wi-Fi over USB with Improv; our changes to the flasher are in section 7).
 
@@ -196,7 +199,7 @@ own the plain folders, and stops with a message if one is missing. `storage/` wa
 the v2.2.3 release file. To take a release file's storage out again (to check it, or to start from
 it; leave out its `tag` files, the script makes them), unpack it (works for images mklittlefs made):
 ```sh
-dd if=delongezzi-v2.3.5.bin of=storage.bin bs=4096 skip=$((0x410000/4096)) count=$((0xBE0000/4096))
+dd if=delongezzi-v2.3.6.bin of=storage.bin bs=4096 skip=$((0x410000/4096)) count=$((0xBE0000/4096))
 mklittlefs -u data -b 4096 -p 256 -s 0xBE0000 storage.bin
 ```
 Tested 2026-10-30: a fresh clone at `v2.2.3` built with these steps gives a file with the same
@@ -312,7 +315,7 @@ part and unpack the storage (above).
 | `/api/settings` and full flash backups contain the Wi-Fi and Home Assistant passwords | leaked credentials | never print, log, commit or publish them |
 | A crash dump needs that build's exact `firmware.elf` | an undecodable dump | keep the `.elf` of every build you flash; PlatformIO's gdb needs libpython2.7 (else use esp-coredump and addr2line) |
 | Building a release without comparing the machine's storage first | what lives only on the machine is left out without a word: v2.3.0 to v2.3.3 went out without the 8 brew-button effects (`/fx.json`), so 7 themes' brew buttons pointed to nothing | step (0) of New release (section 7) |
-| An unknown page address | blank page (a stray `{' '}` inside `<Router>` in `web/src/index.jsx`), also on the machine | known bug, still in v2.3.5 |
+| An unknown page address | blank page (a stray `{' '}` inside `<Router>` in `web/src/index.jsx`), also on the machine | known bug, still in v2.3.6 |
 | A machine flashed with v2.2.2 or older has no theme fonts | a theme set to one of them shows the default font | reflash v2.2.3 or later, or `python3 scripts/upload_fonts.py <machine address>` (v2.3.0 and later have the fonts in the page itself) |
 | Hotspot password `delongezzi` is public, and the web page has no login | anyone nearby, or on the network, can run the machine | change the hotspot password; never forward a port to it |
 
@@ -381,7 +384,7 @@ part and unpack the storage (above).
   `MachineTab.jsx`, drawn by `web/src/components/SettingsFormField.jsx`), not read from the firmware:
   when a default in `Settings.h` or `constants.h` changes, change its line too. Steam Pump Assist shows
   0.4 ml/s with a pressure sensor and 4 % without (the same stored 4; the field divides by 10).
-  A field can add a recommendation in green capitals on the same row (`noteText`, on main for v2.3.6):
+  A field can add a recommendation in green capitals on the same row (`noteText`, since v2.3.6):
   "Default = 0 · RECOMMENDED: 1 · STEADIER SHOT TEMPERATURE" on Kf, the pump values below on Pump Flow
   Coefficients. Kept to one row on purpose: on a phone it may wrap.
 - **Weight stop counts from the shot's own tare** (`BrewProcess::updateVolume`, `ManualProcess::updateVolume`):
@@ -406,7 +409,7 @@ part and unpack the storage (above).
   connected scale may stay quiet, some only send changes). Tested 2026-11-30 by rebooting a WeighMyBru (its
   `/api/reboot`) during a weight-only shot: last reading at about 9 s, link dropped at about 12 s, the shot
   stopped at about 14 s with the reason "scale", and the scale reconnected by itself 1.5 s later.
-- **Pump Flow Coefficients for DeLonghi ECP, EC and Stilosa: 6.5, 1.1** (on main for v2.3.6, in green on the
+- **Pump Flow Coefficients for DeLonghi ECP, EC and Stilosa: 6.5, 1.1** (since v2.3.6, in green on the
   field's Default row; the built-in default stays upstream's 10.205, 5.521). The two numbers are the pump's
   flow in ml/s at 1 bar and at 9 bar, the ends of a straight line (`PressureController::setPumpFlowCoeff` in
   `lib/NayrodPID`). Measured 2026-11-30 on an ECP3220 only: free flow with the portafilter out, 2.88 g/s at
@@ -487,7 +490,7 @@ top-level `pkr pf tf`) appears when there is a current or last process (`k` what
 ## 12. Open items
 - Unknown page addresses give a blank page (section 8).
 - The header comment of `scripts/build_webui.sh` is outdated: LittleFS holds more than `/p` and `/h` now.
-- Known in v2.3.0 and still in v2.3.5, not fixed (the owner's call; found with a spare-board test bench
+- Known in v2.3.0 and still in v2.3.6, not fixed (the owner's call; found with a spare-board test bench
   on 2026-11-27):
   - A download is cut when the browser hasn't acknowledged data for 5 s (`CONFIG_ASYNC_TCP_MAX_ACK_TIME=5000`
     in `platformio.ini`, the same as upstream GaggiMate and the library's default; one lost Wi-Fi packet
