@@ -48,12 +48,14 @@ class BrewProcess : public Process {
     void updateVolume(double volume) override { // called even after the Process is no longer active
         // Yield from the first reading, like Manual (audit S2-M3): the start tare is an
         // unacknowledged BLE write, so a late or lost tare left the last cup on the reading
-        // and the weight stop ended the shot at once. A drop to about 0 in the first 3 s is
-        // that late tare landing: count from there.
+        // and the weight stop ended the shot at once. A jump to about 0 in the first 3 s is
+        // that late tare landing: count from there. Up as well as down (the owner, 2026-11-30): a
+        // scale below zero at the start (cup emptied after its last tare) counted the tare's jump
+        // up to 0 as coffee and stopped early by that much.
         if (!haveBaseline) {
             baseline = volume;
             haveBaseline = true;
-        } else if (millis() - processStarted < LATE_TARE_WINDOW_MS && volume < baseline - 2.0 && std::fabs(volume) < 1.5) {
+        } else if (millis() - processStarted < LATE_TARE_WINDOW_MS && std::fabs(volume - baseline) > 2.0 && std::fabs(volume) < 1.5) {
             baseline = volume;
         }
         currentVolume = volume - baseline;

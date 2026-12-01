@@ -86,10 +86,11 @@ class ManualProcess : public Process {
         if (!haveBaseline) {
             baseline = volume;
             haveBaseline = true;
-        } else if (!ended && millis() - started < 3000 && volume < baseline - 2.0 && std::fabs(volume) < 1.5) {
+        } else if (!ended && millis() - started < 3000 && std::fabs(volume - baseline) > 2.0 && std::fabs(volume) < 1.5) {
             // The start tare landed after the first reading (audit S2-M3): the reading
-            // dropped to about 0, so count from there, or the yield stayed below zero and
-            // the weight stop never fired.
+            // jumped to about 0, so count from there, or the yield stayed below zero and
+            // the weight stop never fired. Up as well as down (the owner, 2026-11-30): from
+            // below zero (cup emptied after its last tare) the jump counted as coffee.
             baseline = volume;
         }
         // After the stop the settle window only catches the last drips. A sudden drop then
