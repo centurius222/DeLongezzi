@@ -4,6 +4,10 @@ For whoever picks this project up, person or AI. Last checked against the code: 
 v2.3.5). If this file and the code disagree, the code is right: fix this file, and move this date when you
 check it all again.
 
+Entry files: most coding assistants (Copilot, Codex, Cursor and others) read `AGENTS.md` in the repo
+root, a short start that points here; `CLAUDE.md` (Claude Code) and `GEMINI.md` (Gemini CLI) load
+`AGENTS.md` and this file. This file is the one full copy; the short start lives only in `AGENTS.md`.
+
 **Start here:**
 1. Section 1: what it is, what's released, and what's on main but not released yet.
 2. Section 8, the traps: each line there cost hours or data. Read it before changing anything.
