@@ -198,4 +198,3 @@ changes shared under the same license. Third-party libraries in `lib/` keep thei
 ## Credits
 - [GaggiMate](https://github.com/jniebuhr/gaggimate) by Caffinnova S.r.l., the original.
 - Icons: Uicons by [Flaticon](https://www.flaticon.com/uicons) (see `icons/README.md`).
-- DeLongezzi's code: written by Claude Opus 5.5, Max effort.
