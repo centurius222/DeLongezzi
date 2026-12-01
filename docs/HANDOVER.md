@@ -10,6 +10,7 @@ check it all again.
 3. Section 2 (where things are), then sections 4 and 5 to build and flash.
 4. Section 7 before any release, starting with its step (0).
 5. Section 12: what's known and not fixed. The test tools: `tools/bench/README.md` (section 11).
+6. Section 13 before changing or swapping a part: how the code drives each one.
 
 ## 1. What it is
 - Espresso-machine firmware forked from [GaggiMate](https://github.com/jniebuhr/gaggimate)
@@ -487,8 +488,6 @@ top-level `pkr pf tf`) appears when there is a current or last process (`k` what
     means "open").
 
 ## 13. Parts: how the code drives each one and how to change it
-In progress (2026-11-30): the board and the temperature probe are written; the pressure sensor, pump and
-dimmer, heater and SSR, mains sensing, water level and scale are still to write, each from its code.
 - **Board and pins:** one ESP32-S3 N16R8 with GaggiMate's "Pro Lego Build" pin table, `GM_PRO_LEGO` in
   `lib/GaggiMateController/src/ControllerConfig.h`: heater SSR 14, pump dimmer 21 and its zero-cross input 9,
   MAX31865 SCK 6 / CS 8 / MISO 4 / MOSI 5, pressure I2C (ADS1115 through the TXS0102) SCL 41 / SDA 42. The
@@ -510,3 +509,60 @@ dimmer, heater and SSR, mains sensing, water level and scale are still to write,
   `MAX_SAFE_TEMP`, 170 °C), adapt Diagnostics (RTD and fault are MAX31865-only), then bench-test the safety
   stops (probe unplugged, overheat) before it goes on a machine. An NTC driver (`NtcThermistor`) is there
   too, also unused.
+- **Pressure sensor:** `ADSAdc` reads an ADS1115 (I2C address 0x48 on `Wire1`, the table's pressure pins;
+  gain ±6.144 V, channel 0, every 30 ms; `ADSAdc.cpp`). The ADS1115 runs on 5 V and its I2C goes through the
+  TXS0102 to the board's 3.3 V. `PressureSensor` turns the voltage into bar, 0.5 V = 0 bar to 4.5 V = the
+  rating, smoothed by a Kalman filter (`PressureSensor.h`) and kept within 0 to the rating. The rating is a
+  setting: Settings › Machine › Pressure Sensor Rating (`pressureScaling`, default 16 bar for a 1.6 MPa sensor;
+  1 to 50 accepted). The pump's pressure and flow control read this sensor, so a wrong rating makes every
+  pressure wrong. The Health light turns red after 5 missed ADS1115 checks (section 10). Another range (12 or
+  20 bar): only the setting. Another voltage span (0-5 V, or a 3.3 V sensor): the floor and ceiling arguments
+  of `new PressureSensor(...)` in `GaggiMateController::setup()` (defaults 0.5 and 4.5 V). An ADS1115 at
+  another address (its ADDR pin): `0x48` in `ADSAdc.cpp`.
+- **Pump and dimmer:** `DimmedPump` drives the AC dimmer module by pulse skipping (the PSM library from
+  `platformio.ini`): each mains half-wave goes through or is skipped, 0-100 %, decided in the zero-cross
+  interrupt (dimmer on pin 21, zero-cross on pin 9, falling edge). Its task (every 30 ms) reads the raw
+  pressure and runs `PressureController` (`lib/NayrodPID`) in the mode the running step asks for: power,
+  pressure (with a flow limit) or flow (with a pressure limit). Flow comes from the pump model, the Pump Flow
+  Coefficients setting (`pumpModelCoeffs`): two numbers are the flow at 1 and 9 bar (a straight line, section
+  9), four are a polynomial; a broken value is rejected and the model before it kept. Another vibration
+  pump: measure it and set the two numbers (section 9 shows how this one was measured). A pump without a
+  dimmer (a relay or SSR only): `dimming` false in the board table gives `SimplePump`, on and off over a 5 s
+  window (1 s with `ssrPump`), with no pressure or flow control.
+- **Heater and SSR:** `Heater` (`Heater.cpp`, its task every 10 ms) switches the SSR on pin 14 as slow PWM:
+  the PID's output, 0 to 1000, is the milliseconds on in each 1 s window, and the PID (`SimplePID`) runs once
+  per window (`TUNER_OUTPUT_SPAN`). The heater stays off while the probe reports an error or the target is 0.
+  Settings: PID Values (`pid`: Kp, Ki, Kd and Kf; default `DEFAULT_PID`) with the Thermal Feedforward Gain
+  as Kf (section 6); a target jump of 10 °C or more starts the PID fresh (#224). The autotune (Settings ›
+  Calibration, 125 °C limit `MAX_AUTOTUNE_TEMP`) sets Kp, Ki, Kd and Kf = 1000 ÷ the Heater Wattage field. The
+  heat-up check (`heatUpCheck`, on by default, section 8) runs only with mains present (next entry) and on a
+  trip calls `thermalRunawayShutdown()` (error 4); the over-temperature stop is the probe's (above). Another
+  heater: set Heater Wattage, then run the autotune. Another SSR: any that switches from the board's 3.3 V
+  (the code only drives the pin high or low, and `outputsOff()` holds it low at boot).
+- **Mains sensing (zero-cross):** the dimmer module's zero-cross output on pin 9 fires the PSM interrupt at
+  every mains zero cross, and `onPSMInterrupt()` in `DimmedPump.cpp` counts them (`g_psmZeroCrossCount`).
+  Three things use it: the pump (the PSM switches only inside that interrupt, so without zero-cross pulses the
+  pump doesn't run), the heater's heat-up check (mains present = 90 to 130 counts a second, 50 and 60 Hz; on
+  USB power alone it never trips) and Diagnostics (`pumpZeroCross`, and the cycles a second measured at boot).
+  Another dimmer must give a zero-cross pulse with a falling edge on pin 9 (`FALLING` in the PSM setup in
+  `DimmedPump.cpp`).
+- **Water level:** `WaterLevelPlugin` (`src/display/plugins/`) reads the copper strips as a touch sensor on
+  GPIO12 (`TOUCH_PIN` in the `.cpp`; the header's "GPIO4" is out of date) every 250 ms, smooths it (EMA 0.15)
+  and maps the raw count between the two calibration points (`waterLevelEmpty` and `waterLevelFull`, keys
+  `wle` and `wlf`, set from Settings › Dashboard through `/api/waterlevel?calibrate=`) to 0-100 % (status key
+  `wl`; under 15 % counts as low, -1 means not calibrated). Strips moved or re-taped: calibrate again. Another
+  pin: `TOUCH_PIN`, one of the ESP32-S3's touch pins (GPIO 1 to 14) that nothing else uses. Another kind of
+  sensor (a float switch, a distance sensor): write its level into `percent` in `WaterLevelPlugin::loop()`;
+  the page needs nothing new.
+- **Scale:** `BLEScalePlugin` (`src/display/plugins/`, its own task `BLEScaleTask`) searches in bursts outside
+  Standby (section 9), connects the saved scale (`savedScale`, its Bluetooth address, set when you pick one in
+  Settings › Bluetooth), tares it at the shot start, and hands each reading (checked for sense, ignored in
+  Standby) to `Controller::onVolumetricMeasurement`, which feeds the running shot's weight stop and the WEIGHT
+  and FLOW numbers. The drivers are in `lib/esp-arduino-ble-scales/src/scales/` (Acaia, Bookoo, Decent,
+  DiFluid, Eclair, Eureka, Felicita, Timemore, Timemore Dot, Varia, myscale, WeighMyBru), except the
+  WeighMyBru one with timer control (`src/display/plugins/WeighMyBruTimerScales.*`); each registers a filter
+  that recognizes its scales, with one `apply()` line in `BLEScalePlugin::setup()`. A new scale: a driver like
+  the others plus its `apply()` line. The owner's rule: no driver is changed without the owner's approval, and
+  scale fixes go in the shared code (`BLEScalePlugin`, the processes) so they work for every scale. The BT
+  standby switch (Settings › Bluetooth, `btStandby`, off by default) sets the radio-sharing standby state while
+  a connected scale is idle, never during a shot; it's untested with most scales.
