@@ -52,8 +52,6 @@ DeLongezzi is not made or endorsed by GaggiMate.
 Everything this build uses, 28 parts with pictures and shop links (not affiliate links): **[parts list](docs/BOM.md)**.
 
 
-
-
 <h2></h2>
 
 ## Plumbing
@@ -89,11 +87,13 @@ Everything this build uses, 28 parts with pictures and shop links (not affiliate
 
 - **MAX31865 tweak (required) for the PT1000A:** swap a resistor, 2 solder bridges, cut a trace ([guide](docs/max31865.md)).
 - **Original wiring:** [stock ECP wiring in all four switch positions](https://raw.githubusercontent.com/centurius222/DeLongezzi/main/docs/stock-wiring.png).
-- **BONUS: Customizing diagrams** — point your coding assistant at [tools/diagrams](tools/diagrams/README.md) in this repo to adapt them for your machine.
+
+> [!TIP]
+> **BONUS: Customizing diagrams** — point your coding assistant at [tools/diagrams](tools/diagrams/README.md) in this repo to adapt them for your machine.
+
 
 > [!TIP]
 > **Stuck?** Drop a question in the [Discord](https://delta2.eu/discord), or point your favorite AI coding assistant at this repo.
-
 
 
 <h2></h2>
