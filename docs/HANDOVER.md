@@ -14,11 +14,14 @@ root, a short start that points here; `CLAUDE.md` (Claude Code) and `GEMINI.md` 
 3. Section 2 (where things are), then sections 4 and 5 to build and flash.
 4. Section 7 before any release, starting with its step (0).
 5. Section 12: what's known and not fixed. The test tools: `tools/bench/README.md` (section 11).
-6. Section 13 before changing or swapping a part: how the code drives each one.
+6. Section 13 before changing or swapping a part, section 14 for DeLongezzi's own features (themes, backups,
+   setup portal).
 
 ## 1. What it is
 - Espresso-machine firmware forked from [GaggiMate](https://github.com/jniebuhr/gaggimate)
   (Caffinnova S.r.l.), for one **ESP32-S3 N16R8** board (16 MB flash, 8 MB PSRAM).
+- License: CC BY-NC-SA 4.0 (`LICENSE`), the same as GaggiMate: non-commercial use only, with credit, and
+  shared under the same license.
 - GaggiMate's two halves run in one firmware (`-DGAGGIMATE_MERGED`): the display half (logic, web
   server, plugins) and the controller half (sensors, heater, pump, safety). They talk through an
   in-memory loopback (`lib/NanoPbComm/src/ble/LoopbackPair.h`) instead of Bluetooth.
@@ -359,9 +362,9 @@ part and unpack the storage (above).
   shown temperature stays at the trip value until a restart, because `Max31865Thermocouple::loop`
   returns before reading the probe once the limit is passed (the heater stays off; upstream GaggiMate's
   code is the same). Keep it that way, don't "fix" it: the frozen reading sends the user to Settings ›
-  Diagnostics to deal with the stop instead of watching the number. Seen 2026-11-28 with the spare's
-  bench test build (`Delongezzi989-benchtest`, its Diagnostics button puts the fake boiler over the
-  shutdown temperature).
+  Diagnostics to deal with the stop instead of watching the number. To see it without a real
+  overheat, use the bench build (`tools/bench`): its Diagnostics button puts the simulated boiler over the
+  shutdown temperature, and `overheat.mjs` runs that test.
 - **Error codes** (`lib/NanoPbComm/src/GaggiMateComm.h`): 0 none, 1 send, 2 receive, 3 protocol,
   4 runaway (heater stopped for safety), 5 timeout (not latched), 6 autotune timeout (PID kept).
   Settings › Diagnostics shows them in words (since v2.3.3, `errorWords()` in
@@ -465,6 +468,11 @@ top-level `pkr pf tf`) appears when there is a current or last process (`k` what
 ## 11. Debugging
 - **Test tools** (the bench build, the fake scale, the test scripts and the release checks): see
   `tools/bench/README.md`.
+- **Debug log** (Settings › Diagnostics): ON keeps everything for 24 h of running time (it survives restarts),
+  then turns itself off; OFF keeps nothing extra. Firmware lines go through `dlzDebugLine()`
+  (`src/display/core/debugLog.h`), page lines through `web/src/utils/pageLog.js`; `/api/debug-log` gives the
+  newest 500 lines (the pages send theirs there too) and a POST to `/api/debug-log-set` with `until` switches
+  it (0 = off). The rule: OFF = minimal, ON = everything; never add a log line that runs with the switch OFF.
 - The USB console is silent on purpose (Improv uses it). Use `/api/log` (and `?prev=1..3`) and
   Settings › Diagnostics.
 - A boot line shows the reset reason, `prevRun` and the stored coredump size; `firmware built
@@ -500,6 +508,10 @@ top-level `pkr pf tf`) appears when there is a current or last process (`k` what
   change it in that table and rebuild; `outputsOff()` drives the heater and pump pins off first at boot, so
   add any new output there. The same table's `capabilites`: `dimming` (a dimmer pump, `DimmedPump`; false
   means an on/off `SimplePump`) and `pressure` (ADS1115 and `PressureSensor`); the heater feedforward needs both.
+- **Stock switch:** the 9-pin toggle (parts list) only changes the machine's wiring between stock and
+  DeLongezzi; the code has no input for it, so the board can't tell its position. In stock mode the board
+  keeps running and reading its sensors (2026-11-30: it read 6.34 bar in a stock-mode pump test while its own
+  pump output was 0 %).
 - **Temperature probe:** `Max31865Thermocouple` (`lib/GaggiMateController/src/peripherals/`), always created
   in `GaggiMateController::setup()`. Fixed in the code, no setting: PT1000 (`MAX31865_RTD_NOMINAL` 1000), the
   4.3 kΩ reference resistor (`MAX31865_REF_RESISTOR` 4300) in `Max31865Thermocouple.h`, and 3-wire
@@ -570,3 +582,34 @@ top-level `pkr pf tf`) appears when there is a current or last process (`k` what
   scale fixes go in the shared code (`BLEScalePlugin`, the processes) so they work for every scale. The BT
   standby switch (Settings › Bluetooth, `btStandby`, off by default) sets the radio-sharing standby state while
   a connected scale is idle, never during a shot; it's untested with most scales.
+
+## 14. DeLongezzi's own features (not in GaggiMate)
+Where each one lives; GaggiMate's own features aren't covered here.
+- **Themes** (Settings › Themes): a picture theme is a folder on the machine, `/ct/<id>/` (`meta.json`,
+  `page.webp`, `thumb.webp` and a cache `tag`), served at `/custom/<id>/...`; a brew-button video is
+  `/vid/<id>/` (`name`, `still`, `video`); the brew-button effects are one file, `/fx.json` (saved through
+  `.tmp` and `.old` copies). Routes: `/api/custom-themes`, `/api/custom-theme-file`, `-meta` and `-delete`;
+  `/api/videos`, `/api/video-file`, `-name`, `-loop` and `-delete`; `/api/effects`. Page code in
+  `web/src/utils/`: `customThemes.js`, `panelTheme.js` (which theme shows: the picked one, Random or a
+  holiday; the `req:theme` keys in section 10), `brewVideos.js`, `brewEffects.js`; the editor, with the theme
+  backup and restore, is `web/src/pages/Settings/tabs/CustomThemes.jsx`. The release's copies are
+  `storage/ct`, `storage/vid` and `storage/fx.json` (section 6); the theme fonts are in `web/src/assets/fonts`.
+- **Holiday packs:** made with `tools/holiday-packs`, kept in `web/holidays/<id>/`, sent to `/hol/<id>/` by
+  `scripts/upload_holidays.py` (`/api/holiday-file`, `/api/holiday-clear`) and served at
+  `/holidays/<id>/<file>`; an upload always leaves 1 MB free.
+- **Splash and logo** (Settings › General): `/splash.img` and `/logo.img`, through `/api/splash` and
+  `/api/logo` (each with `-reset`); without one the page shows its built-in `/splash.webp` and `/logo.svg`.
+  The `/api/brewbutton*` routes are still in the firmware, but today's page doesn't use them.
+- **Settings file and backups:** Settings › Export and Import (`/api/settings-export`, `/api/settings-import`;
+  `Settings::exportAll` and `importAll`) save and restore every setting by its storage key, including the
+  Wi-Fi, hotspot and Home Assistant passwords; the import skips only the shot counter (`hi`) and the one-time
+  portal switch (`bap`), then restarts. Settings › System: the full backup (`/api/backup/full`) is the whole
+  chip, an exact clone with the Wi-Fi password (refused while a shot runs); the factory file
+  (`/api/backup/factory`) is a new board's image: bootloader, partition table, blank settings and the
+  program, no storage. Both are written at 0x0 over USB. Its code comment saying the program carries a
+  built-in home Wi-Fi is out of date: `constants.h` has none.
+- **Setup portal:** while the machine is on its hotspot (`http://4.4.4.1/`) it serves one small Wi-Fi page
+  (`src/display/plugins/MiniWifiPage.h`) instead of the full app: the home Wi-Fi name and password only,
+  saved through `/api/settings`, then it restarts onto the router. `/api/portal` gives the page the mode:
+  `setup` (no Wi-Fi saved), `forced` (switched on with the Setup Portal button), `fallback` (the router
+  couldn't be joined) or `normal`; a POST switches the portal on or off and restarts.
