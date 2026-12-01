@@ -1,6 +1,6 @@
 # Holiday pack tools
 
-Helper scripts for making a holiday pack; the steps are in `docs/HOLIDAY_PACKS.md`.
+Helper scripts for making a holiday pack.
 
 ## Setup (once)
 

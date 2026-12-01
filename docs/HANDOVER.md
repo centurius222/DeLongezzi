@@ -1,11 +1,15 @@
 # DeLongezzi: handover
 
-For whoever picks this project up, person or AI. Checked against the code on 2026-10-30 (release
-v2.2.4); sections 1, 2, 3, 5, 6, 8, 9, 10 and 12 updated for v2.3.0 on 2026-11-27, and sections 1, 5,
-6, 7, 8, 9, 10 and 12 for v2.3.1 and v2.3.2 on 2026-11-28, and sections 1, 5, 6, 8, 9 and 12 for
-v2.3.3 the same day, and sections 1, 2, 5, 6, 7, 8 and 12 for v2.3.4, and sections 1, 5, 6, 8, 9 and 12 for
-v2.3.5 on 2026-11-30. If this file and the
-code disagree, the code is right: fix this file.
+For whoever picks this project up, person or AI. Last checked against the code: 2026-11-30 (main after
+v2.3.5). If this file and the code disagree, the code is right: fix this file, and move this date when you
+check it all again.
+
+**Start here:**
+1. Section 1: what it is, what's released, and what's on main but not released yet.
+2. Section 8, the traps: each line there cost hours or data. Read it before changing anything.
+3. Section 2 (where things are), then sections 4 and 5 to build and flash.
+4. Section 7 before any release, starting with its step (0).
+5. Section 12: what's known and not fixed. The test tools: `tools/bench/README.md` (section 11).
 
 ## 1. What it is
 - Espresso-machine firmware forked from [GaggiMate](https://github.com/jniebuhr/gaggimate)
@@ -63,6 +67,7 @@ code disagree, the code is right: fix this file.
 | `lib/NanoPbComm/` | protocol between the halves (`proto/gaggimate.proto`, nanopb) and its transports |
 | `lib/WiFi`, `lib/NimBLE-Arduino`, `lib/ImprovWiFi`, `lib/ESPAsyncWebServer`, `lib/esp-arduino-ble-scales` | libraries kept in the repo because they are changed; each change is commented where it is |
 | `lib/DlzLog` | the permanent log behind `/api/log` |
+| `lib/NayrodPID` | the control math: `PressureController` (the pump model, pressure and flow control; section 9), `SimplePID` and `Autotune` (heater), Kalman filters |
 | `web/` | the web app (Preact, Vite, Tailwind 4, daisyUI 5, Chart.js) |
 | `web/src/demo/`, `web/demo.html`, `web/vite.demo.config.js` | the demo site: the same page with a fake machine in the browser |
 | `web/fonts/` | the 10 theme fonts as loose files (v2.2.3 and v2.2.4 put them in the release file's storage). Since v2.3.0 the page carries its own copies (`web/src/assets/fonts`, 14 fonts) and the release doesn't pack these |
@@ -70,6 +75,11 @@ code disagree, the code is right: fix this file.
 | `data/p/` | the 6 starter profiles (the author's machine's, since v2.3.0) |
 | `storage/` | the rest of the release file's storage: the 66 themes (`ct/`), the 13 brew-button videos (`vid/`), the 8 brew-button effects (`fx.json`, lands at `/fx.json`; since v2.3.4) and the bean list (`beans.json`, lands at `/beans.json`); their cache tags and the theme backup JSON are made by `build_release.sh` |
 | `partitions_16mb.csv` | flash layout |
+| `docs/` | this file, the parts list (`BOM.md`), `machines.md`, `max31865.md`, and the README's pictures and diagrams |
+| `tools/bench/` | test tools: the bench build, the fake Bluetooth scale, the test scripts and the release checks (its README) |
+| `tools/diagrams/` | the scripts that draw `docs/wiring-low-voltage.png` and `docs/wiring-high-voltage.png` (its README) |
+| `tools/holiday-packs/` | helper scripts for making a holiday pack (its README) |
+| `tools/ble_scale_xiao/`, `tools/bench_test_direct/`, `tools/eez-ui/` | side projects, not part of the build: a test Bluetooth scale (WeighMyBru) for a XIAO ESP32-S3, a standalone bench test program, and upstream GaggiMate's screen design (EEZ Studio; no screen here) |
 
 ## 3. How the parts talk
 ```
@@ -316,7 +326,7 @@ part and unpack the storage (above).
   Not in the table: the controller's sensor and pump tasks (`ADSAdc::loop`, `DimmedPump::loop`,
   `DigitalInput::loop` and others: priority 1, any core, min × 4) and two one-shot tasks
   (`settingsRestart`, the history rebuild).
-- **Web limits:** at most 6 WebSocket clients (`DEFAULT_MAX_WS_CLIENTS`); `OPEN_LIMIT` 4 open
+- **Web limits:** at most 8 WebSocket clients (`DEFAULT_MAX_WS_CLIENTS`, the library's ESP32 default); `OPEN_LIMIT` 4 open
   requests, then `503` with `Retry-After: 1`; `HEAVY_LANES` 2 big responses; `HEAVY_STUCK_MS` 5000.
 - **Storage walk** (`LittleFS.usedBytes()`, about 5 s): at start, when asked, and every 15 min in
   standby, only on WebBackground.
@@ -359,7 +369,7 @@ part and unpack the storage (above).
   `MachineTab.jsx`, drawn by `web/src/components/SettingsFormField.jsx`), not read from the firmware:
   when a default in `Settings.h` or `constants.h` changes, change its line too. Steam Pump Assist shows
   0.4 ml/s with a pressure sensor and 4 % without (the same stored 4; the field divides by 10).
-  A field can add a recommendation in green capitals on the same row (`noteText`, since v2.3.6):
+  A field can add a recommendation in green capitals on the same row (`noteText`, on main for v2.3.6):
   "Default = 0 · RECOMMENDED: 1 · STEADIER SHOT TEMPERATURE" on Kf, the pump values below on Pump Flow
   Coefficients. Kept to one row on purpose: on a phone it may wrap.
 - **Weight stop counts from the shot's own tare** (`BrewProcess::updateVolume`, `ManualProcess::updateVolume`):
@@ -371,17 +381,26 @@ part and unpack the storage (above).
   Manual's STOP AT at 20.3 g. Upstream GaggiMate has no zero point at all (`currentVolume = volume`), so it
   never had this, but a late tare there counts the old cup as coffee instead. A tare by hand right before
   the shot avoids both.
-- **The scale and Standby:** the machine's Bluetooth is off in Standby, so the scale only connects in another
-  mode; after a restart (which starts in Standby) it reconnects once the machine leaves Standby.
-- **A scale lost mid-shot** (tested 2026-11-30 by rebooting the WeighMyBru with its `/api/reboot`): the shot
-  stopped 2 s after the Bluetooth link dropped (`SCALE_LOST_MS`), showed the reason "scale", and the scale
-  reconnected by itself right after. While the scale sat frozen but still connected (3 s before its link
-  dropped) the pump went on: a frozen reading is only caught by the 15 s no-rise check.
-- **Pump Flow Coefficients for DeLonghi ECP, EC and Stilosa: 6.5, 1.1** (since v2.3.6, in green on the field's
-  Default row; the built-in default stays upstream's 10.205, 5.521). Measured 2026-11-30 on an ECP3220 only:
-  free flow with the portafilter out, 2.88 g/s at 6.35 bar (the brew valve's opening pressure; the stock pump
-  gave the same, 2.93 g/s), and 2.3 g/s at 7.2 bar in a shot; the model is a straight line through the two
-  values (`PressureController::setPumpFlowCoeff`), so the line through both points. Tested alternately against
+- **The scale and Standby:** in Standby the machine lets go of the scale and stops searching
+  (`BLEScalePlugin`: `active` follows the mode), so a scale connects only in another mode. A restart starts
+  in the Startup Mode setting (Settings › General, `startupMode`, Standby by default); from Standby the scale
+  connects once the machine leaves it.
+- **A scale lost mid-shot:** a profile with a Weight step (one that stops by weight) stops the whole shot 5 s
+  after the scale's last reading (`SCALE_LOST_MS` in `BrewProcess.h`, counted from the last reading, whether
+  the Bluetooth link has dropped yet or not), with the reason "scale"; in a profile with only Time or
+  Whichever-first steps the weight stop switches off and the steps go on by their times. A Weight step whose
+  weight doesn't rise 1 g in 15 s of pumping (no cup, a stuck reading) stops the shot with the reason
+  "norise" (`NO_RISE_MS`). Manual's STOP AT counts its 5 s from the disconnect instead (`ManualProcess.h`: a
+  connected scale may stay quiet, some only send changes). Tested 2026-11-30 by rebooting a WeighMyBru (its
+  `/api/reboot`) during a weight-only shot: last reading at about 9 s, link dropped at about 12 s, the shot
+  stopped at about 14 s with the reason "scale", and the scale reconnected by itself 1.5 s later.
+- **Pump Flow Coefficients for DeLonghi ECP, EC and Stilosa: 6.5, 1.1** (on main for v2.3.6, in green on the
+  field's Default row; the built-in default stays upstream's 10.205, 5.521). The two numbers are the pump's
+  flow in ml/s at 1 bar and at 9 bar, the ends of a straight line (`PressureController::setPumpFlowCoeff` in
+  `lib/NayrodPID`). Measured 2026-11-30 on an ECP3220 only: free flow with the portafilter out, 2.88 g/s at
+  6.35 bar (the brew valve's opening pressure; with the machine switched to stock, the same pump gave 2.93 g/s
+  at 6.34 bar), and 2.3 g/s at 7.2 bar in a shot; 6.5, 1.1 is the line through those two points, rounded.
+  Tested alternately against
   the defaults: a 2 ml/s flow target gave 2.12 and 2.23 g/s in the cup (defaults: 0.94 and 0.92), and 4 bar held
   3.9-4.1 (defaults 3.7-4.7); a hot shot's temperature drop was the same (the heater runs near full power in a
   shot). The owner says these machines share the same pump. The Pump Flow Calibration's "Not recommended" note

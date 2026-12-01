@@ -86,7 +86,7 @@ class BrewProcess : public Process {
             volume = currentVolume + predictedAddedVolume;
         }
         float timeInPhase = static_cast<float>(millis() - currentPhaseStarted) / 1000.0f;
-        // Scale gone mid-shot (no reading for 2 s): the weight stop is off for the rest of
+        // Scale gone mid-shot (no reading for 5 s): the weight stop is off for the rest of
         // the shot, so the step times apply again. A Standard profile ignores its step time
         // while the weight stop is armed, and used to pump to the 300 s safety limit.
         if (target == ProcessTarget::VOLUMETRIC && !scaleLost &&

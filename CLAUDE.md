@@ -8,10 +8,11 @@ in one program, no screen, the web page served from flash.
 - Update a board and keep its data: `pio run -t upload --upload-port /dev/serial/by-id/<board>`.
   `bash scripts/flash.sh /dev/serial/by-id/<board>` does the same after rebuilding the page. Always the
   full by-id path: two ESP32-S3 boards on USB look alike, and flashing the wrong one wipes it.
-- Full release file (program + themes, videos, profiles and bean list from `storage/` and `data/p`;
-  writing it erases the board): `bash scripts/build_release.sh`. NVS stays blank, so a new board starts
-  with the built-in defaults, which are the author's machine settings since v2.3.0 (`Settings.h`,
-  `constants.h`). Release steps: handover section 7 (tag, build, test board, then publish).
+- Full release file (program + themes, videos, brew-button effects, profiles and bean list from `storage/`
+  and `data/p`; writing it erases the board): `bash scripts/build_release.sh`. NVS stays blank, so a new
+  board starts with the built-in defaults, which are the author's machine settings since v2.3.0
+  (`Settings.h`, `constants.h`). Release steps: handover section 7 (first compare the machine's storage
+  with `storage/` and `data/p`, then tag, build, test board, publish).
 - Never commit or print Wi-Fi details or passwords: `/api/settings`, settings exports and flash
   backups contain them.
 - Before changing anything, read "Traps and what they cost" in the handover below: each line
