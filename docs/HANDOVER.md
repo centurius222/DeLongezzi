@@ -355,6 +355,15 @@ part and unpack the storage (above).
   `MachineTab.jsx`, drawn by `web/src/components/SettingsFormField.jsx`), not read from the firmware:
   when a default in `Settings.h` or `constants.h` changes, change its line too. Steam Pump Assist shows
   0.4 ml/s with a pressure sensor and 4 % without (the same stored 4; the field divides by 10).
+- **Pump Flow Coefficients for DeLonghi ECP, EC and Stilosa: 6.5, 1.1** (since v2.3.6, in green on the field's
+  Default row; the built-in default stays upstream's 10.205, 5.521). Measured 2026-11-30 on an ECP3220 only:
+  free flow with the portafilter out, 2.88 g/s at 6.35 bar (the brew valve's opening pressure; the stock pump
+  gave the same, 2.93 g/s), and 2.3 g/s at 7.2 bar in a shot; the model is a straight line through the two
+  values (`PressureController::setPumpFlowCoeff`), so the line through both points. Tested alternately against
+  the defaults: a 2 ml/s flow target gave 2.12 and 2.23 g/s in the cup (defaults: 0.94 and 0.92), and 4 bar held
+  3.9-4.1 (defaults 3.7-4.7); a hot shot's temperature drop was the same (the heater runs near full power in a
+  shot). The owner says these machines share the same pump. The Pump Flow Calibration's "Not recommended" note
+  was removed at the same time.
 - **FLOW on the front page** (since v2.3.5): the three FLOW displays (`PanelScreen.jsx`, `ManualScreen.jsx`,
   `ManualCard.jsx`) show the status' `pf`. The pump model's puck flow (`PressureController::getCoffeeFlowRate`)
   stays 0 in profile shots on these machines (bench, 2026-11-29: 0.00 for a whole 9 bar shot while the pump

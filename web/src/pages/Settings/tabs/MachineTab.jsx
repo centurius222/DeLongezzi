@@ -325,6 +325,7 @@ export function MachineTab({ formData, onChange, setField }) {
             htmlFor='pumpModelCoeffs'
             helpText='Enter 2 values (flow at 1 bar, flow at 9 bar)'
             defaultText='10.205, 5.521'
+            noteText='DeLonghi ECP, EC, Stilosa: 6.5, 1.1'
             noMargin
           >
             <input

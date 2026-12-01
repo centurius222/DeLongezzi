@@ -12,6 +12,7 @@ export function SettingsFormField({
   htmlFor,
   helpText,
   defaultText,
+  noteText,
   children,
   className = '',
   noMargin = false,
@@ -23,7 +24,15 @@ export function SettingsFormField({
       </label>
       {children}
       {helpText && <div className='mt-1 text-xs opacity-70'>{helpText}</div>}
-      {defaultText != null && <div className='mt-1 text-xs opacity-70'>Default = {defaultText}</div>}
+      {defaultText != null && (
+        <div className='mt-1 text-xs'>
+          <span className='opacity-70'>
+            Default = {defaultText}
+            {noteText && ' · '}
+          </span>
+          {noteText && <span className='font-semibold text-green-500 uppercase'>{noteText}</span>}
+        </div>
+      )}
     </div>
   );
 }
