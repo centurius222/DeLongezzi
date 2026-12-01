@@ -3825,8 +3825,8 @@ void WebUIPlugin::setupServer() {
         request->send(resp);
     });
     // New board: bootloader + partition table as flashed, NVS and the gap blank
-    // (0xFF: no settings), then the running app partition. The app itself carries
-    // the built-in home Wi-Fi (constants.h), so this file is private too.
+    // (0xFF: no settings), then the running app partition. The app carries no Wi-Fi details
+    // (constants.h has none), so this file holds nothing private.
     server.on("/api/backup/factory", HTTP_GET, [](AsyncWebServerRequest *request) {
         const esp_partition_t *app = esp_ota_get_running_partition();
         const size_t appAddr = app->address;

@@ -6,7 +6,7 @@
 #include <display/core/PluginManager.h>
 #include <display/core/Settings.h>
 
-// Capacitive water level via copper tape on the tank (touch pin GPIO4).
+// Capacitive water level via copper tape on the tank (touch pin GPIO12).
 // Calibration (empty/full raw counts) stored in settings; level = percent
 // between them. Raw value exposed for electrode geometry testing.
 class WaterLevelPlugin : public Plugin {

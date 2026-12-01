@@ -89,6 +89,10 @@ root, a short start that points here; `CLAUDE.md` (Claude Code) and `GEMINI.md` 
 | `tools/holiday-packs/` | helper scripts for making a holiday pack (its README) |
 | `tools/ble_scale_xiao/`, `tools/bench_test_direct/`, `tools/eez-ui/` | side projects, not part of the build: a test Bluetooth scale (WeighMyBru) for a XIAO ESP32-S3, a standalone bench test program, and upstream GaggiMate's screen design (EEZ Studio; no screen here) |
 
+Code comments name the author's private notes (`PLAN_976.md` to `PLAN_979.md`, `REVIEW_980.md`,
+`BLE_FREEZE_FINDINGS.md`, `pins.txt`, files ending in `_PLAN.md` or `_PLAN.txt`, and others). They were never
+published: the comment itself is the whole record.
+
 ## 3. How the parts talk
 ```
 Browser (Preact app served from flash)
@@ -563,7 +567,7 @@ top-level `pkr pf tf`) appears when there is a current or last process (`k` what
   Another dimmer must give a zero-cross pulse with a falling edge on pin 9 (`FALLING` in the PSM setup in
   `DimmedPump.cpp`).
 - **Water level:** `WaterLevelPlugin` (`src/display/plugins/`) reads the copper strips as a touch sensor on
-  GPIO12 (`TOUCH_PIN` in the `.cpp`; the header's "GPIO4" is out of date) every 250 ms, smooths it (EMA 0.15)
+  GPIO12 (`TOUCH_PIN` in the `.cpp`) every 250 ms, smooths it (EMA 0.15)
   and maps the raw count between the two calibration points (`waterLevelEmpty` and `waterLevelFull`, keys
   `wle` and `wlf`, set from Settings › Dashboard through `/api/waterlevel?calibrate=`) to 0-100 % (status key
   `wl`; under 15 % counts as low, -1 means not calibrated). Strips moved or re-taped: calibrate again. Another
@@ -606,8 +610,8 @@ Where each one lives; GaggiMate's own features aren't covered here.
   portal switch (`bap`), then restarts. Settings › System: the full backup (`/api/backup/full`) is the whole
   chip, an exact clone with the Wi-Fi password (refused while a shot runs); the factory file
   (`/api/backup/factory`) is a new board's image: bootloader, partition table, blank settings and the
-  program, no storage. Both are written at 0x0 over USB. Its code comment saying the program carries a
-  built-in home Wi-Fi is out of date: `constants.h` has none.
+  program, no storage. Both are written at 0x0 over USB. It holds no Wi-Fi details (`constants.h` has
+  none).
 - **Setup portal:** while the machine is on its hotspot (`http://4.4.4.1/`) it serves one small Wi-Fi page
   (`src/display/plugins/MiniWifiPage.h`) instead of the full app: the home Wi-Fi name and password only,
   saved through `/api/settings`, then it restarts onto the router. `/api/portal` gives the page the mode:
